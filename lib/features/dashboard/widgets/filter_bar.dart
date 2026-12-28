@@ -1,0 +1,249 @@
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../../analytics/models/analytics_filter.dart';
+import '../../parser/models/parsed_chat.dart';
+
+class FilterBar extends StatelessWidget {
+  const FilterBar({
+    super.key,
+    required this.chat,
+    required this.filter,
+    required this.onFilterChanged,
+    required this.onReset,
+  });
+
+  final ParsedChat chat;
+  final AnalyticsFilter filter;
+  final ValueChanged<AnalyticsFilter> onFilterChanged;
+  final VoidCallback onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final dateFmt = DateFormat('dd/MM/yyyy');
+
+    final periodLabel = (filter.startDate == null && filter.endDate == null)
+        ? 'Todo o período'
+        : '${filter.startDate != null ? dateFmt.format(filter.startDate!) : '...'} – '
+            '${filter.endDate != null ? dateFmt.format(filter.endDate!) : '...'}';
+
+    final allParticipants = chat.participants.toList()..sort();
+    final participantsLabel = filter.selectedParticipants.isEmpty
+        ? 'Todos (${allParticipants.length})'
+        : '${filter.selectedParticipants.length} de ${allParticipants.length} pessoas';
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: colorScheme.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+        ),
+      ),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          // Filtro de período
+          ActionChip(
+            avatar: const Icon(Icons.date_range_rounded, size: 18),
+            label: Text(periodLabel),
+            onPressed: () => _pickDateRange(context),
+          ),
+          // Atalhos rápidos de período
+          PopupMenuButton<int?>(
+            tooltip: 'Atalhos de período',
+            onSelected: (days) => _applyQuickRange(days),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: null, child: Text('Todo o período')),
+              PopupMenuItem(value: 7, child: Text('Últimos 7 dias da conversa')),
+              PopupMenuItem(value: 30, child: Text('Últimos 30 dias da conversa')),
+              PopupMenuItem(value: 90, child: Text('Últimos 90 dias da conversa')),
+              PopupMenuItem(value: 365, child: Text('Último ano da conversa')),
+            ],
+            child: IgnorePointer(
+              child: ActionChip(
+                avatar: const Icon(Icons.bolt_rounded, size: 18),
+                label: const Text('Atalho'),
+                onPressed: () {},
+              ),
+            ),
+          ),
+          // Filtro de participantes
+          ActionChip(
+            avatar: const Icon(Icons.people_alt_outlined, size: 18),
+            label: Text(participantsLabel),
+            onPressed: () => _pickParticipants(context, allParticipants),
+          ),
+          // Toggle mídia no tamanho médio
+          FilterChip(
+            label: const Text('Incluir mídia no tamanho médio'),
+            selected: filter.includeMediaInLength,
+            onSelected: (selected) {
+              onFilterChanged(filter.copyWith(includeMediaInLength: selected));
+            },
+          ),
+          if (filter.hasActiveFilters)
+            TextButton.icon(
+              onPressed: onReset,
+              icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
+              label: const Text('Limpar filtros'),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _pickDateRange(BuildContext context) async {
+    final first = chat.firstMessageAt ?? DateTime(2015);
+    final last = chat.lastMessageAt ?? DateTime.now();
+    final safeFirst = DateTime(first.year, first.month, first.day);
+    final safeLast = DateTime(last.year, last.month, last.day);
+
+    final initialStart = filter.startDate ?? safeFirst;
+    final initialEnd = filter.endDate ?? safeLast;
+
+    final picked = await showDateRangePicker(
+      context: context,
+      firstDate: safeFirst,
+      lastDate: safeLast.isBefore(safeFirst) ? safeFirst : safeLast,
+      initialDateRange: DateTimeRange(
+        start: initialStart.isBefore(safeFirst) ? safeFirst : initialStart,
+        end: initialEnd.isAfter(safeLast) ? safeLast : initialEnd,
+      ),
+      helpText: 'Filtrar período da conversa',
+      saveText: 'Aplicar',
+      cancelText: 'Cancelar',
+    );
+
+    if (picked != null) {
+      onFilterChanged(
+        filter.copyWith(startDate: picked.start, endDate: picked.end),
+      );
+    }
+  }
+
+  void _applyQuickRange(int? days) {
+    if (days == null) {
+      onFilterChanged(
+        filter.copyWith(clearStartDate: true, clearEndDate: true),
+      );
+      return;
+    }
+    final last = chat.lastMessageAt;
+    if (last == null) return;
+    final end = DateTime(last.year, last.month, last.day);
+    final start = end.subtract(Duration(days: days - 1));
+    onFilterChanged(filter.copyWith(startDate: start, endDate: end));
+  }
+
+  Future<void> _pickParticipants(
+    BuildContext context,
+    List<String> allParticipants,
+  ) async {
+    final current = Set<String>.from(filter.selectedParticipants);
+    var search = '';
+
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            final filtered = search.isEmpty
+                ? allParticipants
+                : allParticipants
+                    .where((p) => p.toLowerCase().contains(search.toLowerCase()))
+                    .toList();
+
+            return AlertDialog(
+              title: const Text('Filtrar participantes'),
+              content: SizedBox(
+                width: 380,
+                height: 400,
+                child: Column(
+                  children: [
+                    TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Buscar participante...',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setState(() => search = v),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(() => current.clear()),
+                          child: const Text('Todos'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() {
+                            current
+                              ..clear()
+                              ..addAll(filtered);
+                          }),
+                          child: const Text('Selecionar visíveis'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, idx) {
+                          final name = filtered[idx];
+                          final isSelected = current.contains(name);
+                          return CheckboxListTile(
+                            dense: true,
+                            value: isSelected,
+                            title: Text(name, overflow: TextOverflow.ellipsis),
+                            onChanged: (checked) {
+                              setState(() {
+                                if (checked == true) {
+                                  current.add(name);
+                                } else {
+                                  current.remove(name);
+                                }
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    // Se selecionou todos, normaliza para conjunto vazio (= todos).
+                    final normalized = current.length == allParticipants.length
+                        ? <String>{}
+                        : current;
+                    Navigator.of(dialogContext).pop(normalized);
+                  },
+                  child: const Text('Aplicar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result != null) {
+      onFilterChanged(filter.copyWith(selectedParticipants: result));
+    }
+  }
+}

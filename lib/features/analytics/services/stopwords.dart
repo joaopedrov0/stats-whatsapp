@@ -1,0 +1,30 @@
+/// Stopwords em Português e Inglês para filtrar palavras funcionais no ranking de vocabulário.
+const Set<String> kStopwords = {
+  // Português
+  'que', 'para', 'com', 'não', 'nao', 'uma', 'por', 'mais', 'como', 'mas',
+  'foi', 'ele', 'ela', 'eles', 'elas', 'das', 'dos', 'tem', 'seu', 'sua',
+  'seus', 'suas', 'ou', 'ser', 'quando', 'muito', 'nos', 'nós', 'já', 'ja',
+  'está', 'esta', 'estao', 'estão', 'também', 'tambem', 'só', 'so', 'pelo',
+  'pela', 'até', 'ate', 'isso', 'esse', 'essa', 'esses', 'essas', 'entre',
+  'era', 'depois', 'sem', 'mesmo', 'aos', 'ter', 'quem', 'nas',
+  'você', 'voce', 'vocês', 'voces', 'vcs', 'pra', 'pro', 'tá', 'ta', 'tô',
+  'to', 'tbm', 'tb', 'vai', 'vou', 'aqui', 'ali', 'lá', 'la', 'bem', 'sim',
+  'ainda', 'então', 'entao', 'porque', 'pq', 'pois', 'sobre', 'tudo', 'todo',
+  'toda', 'todos', 'todas', 'onde', 'qual', 'quais', 'meu', 'minha', 'meus',
+  'minhas', 'dele', 'dela', 'deles', 'delas', 'isto', 'aquilo',
+  'aquele', 'aquela', 'num', 'numa', 'pelos', 'pelas', 'tinha', 'foram',
+  'seja', 'são', 'sao', 'eram', 'estava', 'estavam', 'fazer', 'fez', 'faz',
+  'pode', 'podem', 'falar', 'disse', 'acho', 'tipo', 'cara', 'mano', 'né',
+  'ne', 'aí', 'ai', 'kkk', 'kkkk', 'kkkkk', 'haha', 'hahaha', 'rsrs',
+  'http', 'https', 'www', 'br', 'net', 'org',
+  // Inglês
+  'the', 'and', 'for', 'that', 'this', 'with', 'you', 'not', 'but', 'from',
+  'have', 'has', 'had', 'are', 'was', 'were', 'will', 'would', 'can', 'could',
+  'should', 'just', 'like', 'about', 'what', 'when', 'where', 'which', 'who',
+  'how', 'why', 'all', 'any', 'both', 'each', 'few', 'more', 'most', 'other',
+  'some', 'such', 'only', 'own', 'same', 'than', 'too', 'very', 'into', 'out',
+  'over', 'then', 'once', 'here', 'there', 'they', 'them', 'their', 'your',
+  'yours', 'our', 'ours', 'his', 'her', 'hers', 'its', 'been', 'being',
+  'does', 'did', 'doing', 'dont', 'didnt', 'cant', 'wont', 'youre', 'thats',
+  'message', 'edited', 'media', 'omitted',
+};
