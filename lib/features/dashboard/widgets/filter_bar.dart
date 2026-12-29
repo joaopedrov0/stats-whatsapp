@@ -33,6 +33,9 @@ class FilterBar extends StatelessWidget {
         ? 'Todos (${allParticipants.length})'
         : '${filter.selectedParticipants.length} de ${allParticipants.length} pessoas';
 
+    final availableYears = _extractAvailableYears();
+    final selectedYear = _detectSelectedFullYear();
+
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -55,12 +58,65 @@ class FilterBar extends StatelessWidget {
             label: Text(periodLabel),
             onPressed: () => _pickDateRange(context),
           ),
+          // Seletor rápido de ano (1 clique) quando a conversa abrange 2+ anos
+          if (availableYears.length >= 2)
+            PopupMenuButton<int>(
+              tooltip: 'Filtrar por ano',
+              onSelected: _applyYearFilter,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 0,
+                  child: Row(
+                    children: [
+                      Icon(
+                        selectedYear == null
+                            ? Icons.check_rounded
+                            : Icons.all_inclusive_rounded,
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      const Text('Todo o histórico'),
+                    ],
+                  ),
+                ),
+                const PopupMenuDivider(),
+                for (final year in availableYears)
+                  PopupMenuItem(
+                    value: year,
+                    child: Row(
+                      children: [
+                        Icon(
+                          selectedYear == year
+                              ? Icons.check_rounded
+                              : Icons.calendar_today_rounded,
+                          size: 18,
+                        ),
+                        const SizedBox(width: 8),
+                        Text('Somente $year'),
+                      ],
+                    ),
+                  ),
+              ],
+              child: IgnorePointer(
+                child: ActionChip(
+                  avatar: Icon(
+                    Icons.calendar_month_rounded,
+                    size: 18,
+                    color: selectedYear != null ? colorScheme.primary : null,
+                  ),
+                  label: Text(
+                    selectedYear != null ? 'Ano: $selectedYear' : 'Ano: Todos',
+                  ),
+                  onPressed: () {},
+                ),
+              ),
+            ),
           // Atalhos rápidos de período
-          PopupMenuButton<int?>(
+          PopupMenuButton<int>(
             tooltip: 'Atalhos de período',
-            onSelected: (days) => _applyQuickRange(days),
+            onSelected: (days) => _applyQuickRange(days == 0 ? null : days),
             itemBuilder: (_) => const [
-              PopupMenuItem(value: null, child: Text('Todo o período')),
+              PopupMenuItem(value: 0, child: Text('Todo o período')),
               PopupMenuItem(value: 7, child: Text('Últimos 7 dias da conversa')),
               PopupMenuItem(value: 30, child: Text('Últimos 30 dias da conversa')),
               PopupMenuItem(value: 90, child: Text('Últimos 90 dias da conversa')),
@@ -156,6 +212,44 @@ class FilterBar extends StatelessWidget {
     final end = DateTime(last.year, last.month, last.day);
     final start = end.subtract(Duration(days: days - 1));
     onFilterChanged(filter.copyWith(startDate: start, endDate: end));
+  }
+
+  List<int> _extractAvailableYears() {
+    final years = <int>{};
+    for (final msg in chat.messages) {
+      if (!msg.isSystem) years.add(msg.timestamp.year);
+    }
+    final list = years.toList()..sort((a, b) => b.compareTo(a));
+    return list;
+  }
+
+  int? _detectSelectedFullYear() {
+    final s = filter.startDate;
+    final e = filter.endDate;
+    if (s == null || e == null) return null;
+    if (s.year == e.year &&
+        s.month == 1 &&
+        s.day == 1 &&
+        e.month == 12 &&
+        e.day == 31) {
+      return s.year;
+    }
+    return null;
+  }
+
+  void _applyYearFilter(int year) {
+    if (year == 0) {
+      onFilterChanged(
+        filter.copyWith(clearStartDate: true, clearEndDate: true),
+      );
+      return;
+    }
+    onFilterChanged(
+      filter.copyWith(
+        startDate: DateTime(year, 1, 1),
+        endDate: DateTime(year, 12, 31),
+      ),
+    );
   }
 
   Future<void> _pickParticipants(

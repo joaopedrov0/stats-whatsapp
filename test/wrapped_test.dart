@@ -164,4 +164,52 @@ void main() {
     expect(find.textContaining('10s padrão'), findsOneWidget);
     expect(find.text('Tema Visual do Wrapped'), findsOneWidget);
   });
+
+  testWidgets('WrappedStoriesPage offers 1-click year filter for multi-year chats', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const multiYearChat = '''
+10/05/2025, 10:00 - Ana: Mensagem de 2025
+10/05/2025, 10:02 - Bruno: Resposta de 2025
+15/03/2026, 14:00 - Ana: Mensagem de 2026
+15/03/2026, 14:05 - Bruno: Resposta de 2026
+''';
+    final parsed = WhatsAppParser.parseText(
+      multiYearChat,
+      sourceFileName: 'WhatsApp Chat with MultiAno.txt',
+    );
+    final stats = ChatStatisticsEngine.computeSync(parsed.messages);
+    final wrapped = WrappedStoryData.fromStatistics(parsed, stats);
+
+    expect(wrapped.yearLabel, '2025–2026');
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WrappedStoriesPage(
+          data: wrapped,
+          sourceChat: parsed,
+          enableAudio: false,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.textContaining('2025–2026'), findsOneWidget);
+    expect(find.byIcon(Icons.calendar_month_rounded), findsOneWidget);
+
+    await tester.tap(find.byIcon(Icons.calendar_month_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Somente 2026'), findsOneWidget);
+    expect(find.text('Somente 2025'), findsOneWidget);
+
+    await tester.tap(find.text('Somente 2026'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.textContaining('• 2026 •'), findsOneWidget);
+  });
 }

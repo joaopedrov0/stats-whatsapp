@@ -45,6 +45,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
 
   late WrappedStoryData _activeData;
   late AnalyticsFilter _activeFilter;
+  late List<int> _availableYears;
 
   int _currentSlide = 0;
   bool _isPaused = false;
@@ -72,6 +73,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     super.initState();
     _activeData = widget.data;
     _activeFilter = widget.initialFilter ?? const AnalyticsFilter();
+    _availableYears = _extractAvailableYears(widget.sourceChat);
 
     _slideController = AnimationController(
       vsync: this,
@@ -213,6 +215,65 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     final themes = WrappedVisualTheme.values;
     final nextTheme = themes[(_config.visualTheme.index + 1) % themes.length];
     _updateConfig(_config.copyWith(visualTheme: nextTheme));
+  }
+
+  static List<int> _extractAvailableYears(ParsedChat? chat) {
+    if (chat == null) return const [];
+    final years = <int>{};
+    for (final msg in chat.messages) {
+      if (!msg.isSystem) years.add(msg.timestamp.year);
+    }
+    return years.toList()..sort((a, b) => b.compareTo(a));
+  }
+
+  int? get _selectedYear {
+    final s = _activeFilter.startDate;
+    final e = _activeFilter.endDate;
+    if (s == null || e == null) return null;
+    if (s.year == e.year &&
+        s.month == 1 &&
+        s.day == 1 &&
+        e.month == 12 &&
+        e.day == 31) {
+      return s.year;
+    }
+    return null;
+  }
+
+  Future<void> _applyYearFilter(int year) async {
+    final chat = widget.sourceChat;
+    if (chat == null) return;
+
+    final newFilter = year == 0
+        ? _activeFilter.copyWith(clearStartDate: true, clearEndDate: true)
+        : _activeFilter.copyWith(
+            startDate: DateTime(year, 1, 1),
+            endDate: DateTime(year, 12, 31),
+          );
+
+    final newStats = await ChatStatisticsEngine.computeStatistics(
+      chat.messages,
+      filter: newFilter,
+    );
+    if (!mounted) return;
+
+    if (newStats.totalMessages == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Nenhuma mensagem encontrada em $year com os filtros atuais.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _activeFilter = newFilter;
+      _activeData = WrappedStoryData.fromStatistics(chat, newStats);
+      _currentSlide = 0;
+      _accumulatedGlobalSeconds = 0.0;
+    });
+    widget.onFilterUpdated?.call(newFilter);
+    _syncControllerDurationAndStart(restart: true);
   }
 
   Future<void> _openIgnoreUsersDialog() async {
@@ -690,16 +751,72 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                         ),
                         Text(
                           'Story ${_currentSlide + 1} de ${_activeData.slideCount} • '
-                          '${_config.visualTheme.label}'
+                          '${_displayData.yearLabel} • ${_config.visualTheme.label}'
                           '${_config.anonymizeMode.isAnonymized ? ' • Privado' : ''}',
                           style: TextStyle(
                             color: Colors.white.withValues(alpha: 0.65),
                             fontSize: 12,
                           ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ],
                     ),
                   ),
+                  if (widget.sourceChat != null && _availableYears.length >= 2)
+                    PopupMenuButton<int>(
+                      tooltip: _selectedYear != null
+                          ? 'Ano filtrado: $_selectedYear'
+                          : 'Filtrar ano do Wrapped',
+                      onSelected: _applyYearFilter,
+                      icon: Badge(
+                        isLabelVisible: _selectedYear != null,
+                        label: Text(
+                          _selectedYear != null
+                              ? _selectedYear.toString().substring(2)
+                              : '',
+                        ),
+                        child: Icon(
+                          Icons.calendar_month_rounded,
+                          color: _selectedYear != null
+                              ? AppTheme.whatsappTeal
+                              : Colors.white,
+                        ),
+                      ),
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 0,
+                          child: Row(
+                            children: [
+                              Icon(
+                                _selectedYear == null
+                                    ? Icons.check_rounded
+                                    : Icons.all_inclusive_rounded,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              const Text('Todo o histórico'),
+                            ],
+                          ),
+                        ),
+                        const PopupMenuDivider(),
+                        for (final year in _availableYears)
+                          PopupMenuItem(
+                            value: year,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _selectedYear == year
+                                      ? Icons.check_rounded
+                                      : Icons.calendar_today_rounded,
+                                  size: 18,
+                                ),
+                                const SizedBox(width: 8),
+                                Text('Somente $year'),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
                   if (widget.sourceChat != null)
                     IconButton(
                       tooltip: 'Ignorar usuários / bots',
