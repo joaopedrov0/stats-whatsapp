@@ -25,7 +25,7 @@ class GitHubUpdateService {
       final info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '0.3.0';
+      return '0.3.1';
     }
   }
 

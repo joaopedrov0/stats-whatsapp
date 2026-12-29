@@ -14,6 +14,11 @@ class MainActivity : FlutterActivity() {
     private val encoder = NativeVideoEncoder()
     private val executor = Executors.newSingleThreadExecutor()
 
+    private fun formatError(t: Throwable): String {
+        val msg = t.message?.takeIf { it.isNotBlank() } ?: "sem detalhes"
+        return "${t.javaClass.simpleName} [${encoder.lastStage}]: $msg"
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
@@ -34,9 +39,13 @@ class MainActivity : FlutterActivity() {
                             try {
                                 encoder.start(outputPath, width, height, fps, audioWavPath)
                                 runOnUiThread { result.success(true) }
-                            } catch (e: Exception) {
+                            } catch (t: Throwable) {
                                 runOnUiThread {
-                                    result.error("START_ERROR", e.message, null)
+                                    result.error(
+                                        "START_ERROR",
+                                        formatError(t),
+                                        t.stackTraceToString().take(1500),
+                                    )
                                 }
                             }
                         }
@@ -51,9 +60,13 @@ class MainActivity : FlutterActivity() {
                             try {
                                 encoder.addFrame(bytes)
                                 runOnUiThread { result.success(true) }
-                            } catch (e: Exception) {
+                            } catch (t: Throwable) {
                                 runOnUiThread {
-                                    result.error("FRAME_ERROR", e.message, null)
+                                    result.error(
+                                        "FRAME_ERROR",
+                                        formatError(t),
+                                        t.stackTraceToString().take(1500),
+                                    )
                                 }
                             }
                         }
@@ -63,16 +76,22 @@ class MainActivity : FlutterActivity() {
                             try {
                                 val path = encoder.finish()
                                 runOnUiThread { result.success(path) }
-                            } catch (e: Exception) {
+                            } catch (t: Throwable) {
                                 runOnUiThread {
-                                    result.error("FINISH_ERROR", e.message, null)
+                                    result.error(
+                                        "FINISH_ERROR",
+                                        formatError(t),
+                                        t.stackTraceToString().take(1500),
+                                    )
                                 }
                             }
                         }
                     }
                     "cancel" -> {
                         executor.execute {
-                            encoder.cancel()
+                            try {
+                                encoder.cancel()
+                            } catch (_: Throwable) {}
                             runOnUiThread { result.success(true) }
                         }
                     }
@@ -107,8 +126,12 @@ class MainActivity : FlutterActivity() {
                             }
                             startActivity(intent)
                             result.success(true)
-                        } catch (e: Exception) {
-                            result.error("INSTALL_ERROR", e.message, null)
+                        } catch (t: Throwable) {
+                            result.error(
+                                "INSTALL_ERROR",
+                                "${t.javaClass.simpleName}: ${t.message ?: "sem detalhes"}",
+                                t.stackTraceToString().take(1500),
+                            )
                         }
                     }
                     else -> result.notImplemented()

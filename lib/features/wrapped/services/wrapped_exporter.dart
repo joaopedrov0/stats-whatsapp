@@ -188,13 +188,16 @@ class WrappedExporter {
     try {
       String? renderedPath;
       if (Platform.isAndroid) {
+        final lowerAudio = audioPath?.toLowerCase();
+        final supportedAndroidAudio = lowerAudio != null &&
+            (lowerAudio.endsWith('.wav') ||
+                lowerAudio.endsWith('.m4a') ||
+                lowerAudio.endsWith('.aac'));
         renderedPath = await _exportMp4Android(
           data: effectiveData,
           config: config,
           outputPath: renderTargetPath,
-          audioWavPath: audioPath != null && audioPath.toLowerCase().endsWith('.wav')
-              ? audioPath
-              : null,
+          audioWavPath: supportedAndroidAudio ? audioPath : null,
           onProgress: onProgress,
           isCancelled: isCancelled,
         );

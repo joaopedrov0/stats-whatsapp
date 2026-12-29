@@ -42,7 +42,7 @@ class ChatController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   DateOrderPreference _dateOrderPreference = DateOrderPreference.auto;
   String _githubRepository = AppConfig.defaultGithubRepo;
-  String _currentAppVersion = '0.3.0';
+  String _currentAppVersion = '0.3.1';
   bool _updatePromptShown = false;
 
   bool _isCheckingUpdate = false;
