@@ -12,20 +12,25 @@ import '../../analytics/services/chat_statistics_engine.dart';
 import '../../parser/models/chat_message.dart';
 import '../../parser/models/parsed_chat.dart';
 import '../../parser/services/chat_file_loader.dart';
+import '../../storage/saved_chat_repository.dart';
 import '../../updates/models/release_info.dart';
 import '../../updates/services/github_update_service.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController({
     GitHubUpdateService? updateService,
-  }) : _updateService = updateService ?? GitHubUpdateService();
+    SavedChatRepository? savedChatRepository,
+  })  : _updateService = updateService ?? GitHubUpdateService(),
+        _savedChatRepository = savedChatRepository ?? SavedChatRepository();
 
   final GitHubUpdateService _updateService;
+  final SavedChatRepository _savedChatRepository;
 
   ParsedChat? _parsedChat;
   ChatStatistics? _statistics;
   AnalyticsFilter _filter = const AnalyticsFilter();
   TimeGranularity _granularity = TimeGranularity.day;
+  List<SavedChatSummary> _savedChats = const [];
 
   Uint8List? _lastRawBytes;
   String? _lastFileName;
@@ -37,7 +42,7 @@ class ChatController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   DateOrderPreference _dateOrderPreference = DateOrderPreference.auto;
   String _githubRepository = AppConfig.defaultGithubRepo;
-  String _currentAppVersion = '0.1.0';
+  String _currentAppVersion = '0.2.0';
 
   bool _isCheckingUpdate = false;
   UpdateCheckResult? _lastUpdateCheck;
@@ -46,6 +51,7 @@ class ChatController extends ChangeNotifier {
   ChatStatistics? get statistics => _statistics;
   AnalyticsFilter get filter => _filter;
   TimeGranularity get granularity => _granularity;
+  List<SavedChatSummary> get savedChats => _savedChats;
 
   bool get isLoading => _isLoading;
   String? get loadingMessage => _loadingMessage;
@@ -87,6 +93,16 @@ class ChatController extends ChangeNotifier {
     } catch (_) {
       // Ignora falhas de SharedPreferences em ambientes sem storage (ex: testes).
     }
+    await refreshSavedChats();
+    notifyListeners();
+  }
+
+  Future<void> refreshSavedChats() async {
+    try {
+      _savedChats = await _savedChatRepository.listSaved();
+    } catch (_) {
+      _savedChats = const [];
+    }
     notifyListeners();
   }
 
@@ -121,7 +137,7 @@ class ChatController extends ChangeNotifier {
       );
       _lastRawBytes = null;
       _lastFileName = path;
-      await _applyParsedChat(parsed);
+      await _applyParsedChat(parsed, persistLocally: true);
     } catch (e) {
       _errorMessage = e.toString();
       _setLoading(false);
@@ -131,6 +147,7 @@ class ChatController extends ChangeNotifier {
   Future<void> loadFromBytes(
     Uint8List bytes, {
     required String fileName,
+    bool persistLocally = true,
   }) async {
     _setLoading(true, 'Descompactando e analisando conversa offline...');
     try {
@@ -141,7 +158,7 @@ class ChatController extends ChangeNotifier {
       );
       _lastRawBytes = bytes;
       _lastFileName = fileName;
-      await _applyParsedChat(parsed);
+      await _applyParsedChat(parsed, persistLocally: persistLocally);
     } catch (e) {
       _errorMessage = e.toString();
       _setLoading(false);
@@ -155,7 +172,43 @@ class ChatController extends ChangeNotifier {
     await loadFromBytes(
       bytes,
       fileName: 'WhatsApp Chat with Grupo Demo (Offline).txt',
+      persistLocally: false,
     );
+  }
+
+  /// Reabre uma análise salva localmente sem precisar importar o arquivo novamente.
+  Future<void> openSavedChat(String id) async {
+    _setLoading(true, 'Reabrindo análise salva offline...');
+    try {
+      final parsed = await _savedChatRepository.loadChat(id);
+      if (parsed == null) {
+        _errorMessage = 'Análise salva não encontrada no dispositivo.';
+        _setLoading(false);
+        return;
+      }
+      _lastRawBytes = null;
+      _lastFileName = null;
+      await _applyParsedChat(parsed, persistLocally: false);
+    } catch (e) {
+      _errorMessage = 'Erro ao reabrir análise salva: $e';
+      _setLoading(false);
+    }
+  }
+
+  Future<void> deleteSavedChat(String id) async {
+    try {
+      await _savedChatRepository.deleteChat(id);
+      await refreshSavedChats();
+    } catch (_) {}
+  }
+
+  Future<void> saveCurrentChat() async {
+    final chat = _parsedChat;
+    if (chat == null) return;
+    try {
+      await _savedChatRepository.saveChat(chat);
+      await refreshSavedChats();
+    } catch (_) {}
   }
 
   void closeChat() {
@@ -248,7 +301,10 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> _applyParsedChat(ParsedChat parsed) async {
+  Future<void> _applyParsedChat(
+    ParsedChat parsed, {
+    required bool persistLocally,
+  }) async {
     _parsedChat = parsed;
     _filter = const AnalyticsFilter();
     _errorMessage = null;
@@ -259,7 +315,6 @@ class ChatController extends ChangeNotifier {
     );
     _statistics = stats;
 
-    // Escolhe granularidade inicial ideal baseada na duração da conversa.
     if (stats.totalSpanDays > 540) {
       _granularity = TimeGranularity.month;
     } else if (stats.totalSpanDays > 120) {
@@ -267,6 +322,16 @@ class ChatController extends ChangeNotifier {
     } else {
       _granularity = TimeGranularity.day;
     }
+
+    if (persistLocally && parsed.userMessages.isNotEmpty) {
+      try {
+        await _savedChatRepository.saveChat(parsed);
+        _savedChats = await _savedChatRepository.listSaved();
+      } catch (_) {
+        // Em ambientes sem filesystem persistente (ex: testes), segue sem erro.
+      }
+    }
+
     _setLoading(false);
   }
 

@@ -88,5 +88,55 @@ void main() {
       expect(stats.avgCharactersPerMessage, greaterThan(15));
       expect(stats.avgWordsPerMessage, greaterThan(2));
     });
+
+    test('computes 1a interaction pairs, 1b monologues, 1c laughs, and 1d TF-IDF top 5 signature words', () {
+      const chatText = '''
+01/04/2026, 10:00 - Ana: deploy kubernetes docker terraform pipeline
+01/04/2026, 10:01 - Bruno: kkkkkk 😂 muito bom receita bolo chocolate
+01/04/2026, 10:02 - Ana: deploy kubernetes docker novamente
+01/04/2026, 10:03 - Bruno: haha 🤣 bolo chocolate receita forno
+01/04/2026, 10:05 - Carla: primeira mensagem seguida
+01/04/2026, 10:06 - Carla: segunda mensagem seguida futebol estadio
+01/04/2026, 10:07 - Carla: terceira mensagem seguida futebol gol
+01/04/2026, 10:08 - Carla: quarta mensagem seguida futebol estadio
+01/04/2026, 10:09 - Carla: quinta mensagem seguida futebol estadio
+01/04/2026, 10:12 - Ana: rsrsrs deploy kubernetes
+01/04/2026, 10:13 - Bruno: kkkk bolo chocolate
+''';
+
+      final parsed = WhatsAppParser.parseText(
+        chatText,
+        sourceFileName: 'WhatsApp Chat with Squad.txt',
+      );
+      final stats = ChatStatisticsEngine.computeSync(parsed.messages);
+
+      // 1a: Duplas inseparáveis (Ana <-> Bruno tem 4 trocas diretas)
+      expect(stats.topInteractionPairs, isNotEmpty);
+      expect(stats.topInteractionPairs.first.userA, 'Ana');
+      expect(stats.topInteractionPairs.first.userB, 'Bruno');
+      expect(stats.topInteractionPairs.first.totalInteractions, 4);
+
+      // 1b: Monólogos (Carla enviou 5 seguidas = 1 monólogo >= 4)
+      final carla = stats.participants.firstWhere((p) => p.name == 'Carla');
+      expect(carla.maxMonologueLength, 5);
+      expect(carla.monologueCount, 1);
+
+      // 1c: Risômetro (Bruno: kkkkkk + 😂 + haha + 🤣 + kkkk = 5; Ana: rsrsrs = 1 => total 6)
+      final bruno = stats.participants.firstWhere((p) => p.name == 'Bruno');
+      final ana = stats.participants.firstWhere((p) => p.name == 'Ana');
+      expect(stats.totalLaughs, 6);
+      expect(bruno.laughCount, 5);
+      expect(ana.laughCount, 1);
+      expect(stats.mostLaughsDay, DateTime(2026, 4, 1));
+      expect(stats.mostLaughsDayCount, 6);
+
+      // 1d: Palavras-assinatura TF-IDF (Top 5 por usuário) + Top 5 falas mais frequentes
+      expect(ana.signatureWords.length, lessThanOrEqualTo(5));
+      expect(ana.signatureWords.map((w) => w.word), containsAll(['deploy', 'kubernetes']));
+      expect(bruno.signatureWords.map((w) => w.word), containsAll(['bolo', 'chocolate']));
+      expect(carla.signatureWords.map((w) => w.word), containsAll(['futebol', 'estadio']));
+      expect(ana.topPhrases, isNotEmpty);
+      expect(ana.topPhrases.length, lessThanOrEqualTo(5));
+    });
   });
 }

@@ -24,6 +24,8 @@ class ChatStatisticsEngine {
   ChatStatisticsEngine._();
 
   static const int _conversationGapMinutes = 240; // 4 horas
+  static const int _interactionWindowMinutes = 120; // 2 horas para duplas inseparáveis
+  static const int _monologueThreshold = 4; // >= 4 mensagens seguidas = monólogo
 
   static final RegExp _urlRegex = RegExp(
     r'(?:https?:\/\/|www\.)[^\s<>()]+',
@@ -34,17 +36,27 @@ class ChatStatisticsEngine {
     r"[a-zA-ZÀ-ÖØ-öø-ÿ0-9]+(?:'[a-zA-ZÀ-ÖØ-öø-ÿ]+)?",
   );
 
-  /// Detecta grafemas que representam emojis (incluindo sequências ZWJ, bandeiras e keycaps).
+  /// Detecta grafemas que representam emojis.
   static final RegExp _emojiRegex = RegExp(
     r'[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2300}-\u{23FF}\u{2B50}\u{2B55}\u{203C}\u{2049}]',
     unicode: true,
   );
 
+  /// Detecta risadas textuais em PT-BR e EN (ex: kkk, haha, hehe, rsrs, ksks, hua, hue, lol, lmao).
+  static final RegExp _laughTextRegex = RegExp(
+    r'\b(?:k{3,}|(?:ha){2,}h?|(?:he){2,}h?|(?:hi){2,}h?|(?:hu){2,}h?|'
+    r'(?:rs){2,}|(?:ks){2,}k?|(?:hua){2,}|(?:hue){2,}|(?:ahs){2,}|'
+    r'lmao+|lmfao+|lol+|rofl+)\b',
+    caseSensitive: false,
+  );
+
+  /// Emojis clássicos de risada.
+  static const Set<String> _laughEmojis = {'😂', '🤣', '😆', '😹'};
+
   static Future<ChatStatistics> computeStatistics(
     List<ChatMessage> messages, {
     AnalyticsFilter filter = const AnalyticsFilter(),
   }) {
-    // Para conversas pequenas, calcula diretamente sem custo de serialização de Isolate.
     if (messages.length < 2500) {
       return SynchronousFuture(computeSync(messages, filter: filter));
     }
@@ -66,7 +78,15 @@ class ChatStatisticsEngine {
         ? DateTime(filter.startDate!.year, filter.startDate!.month, filter.startDate!.day)
         : null;
     final endBound = filter.endDate != null
-        ? DateTime(filter.endDate!.year, filter.endDate!.month, filter.endDate!.day, 23, 59, 59, 999)
+        ? DateTime(
+            filter.endDate!.year,
+            filter.endDate!.month,
+            filter.endDate!.day,
+            23,
+            59,
+            59,
+            999,
+          )
         : null;
 
     var systemCount = 0;
@@ -92,7 +112,6 @@ class ChatStatisticsEngine {
       return _emptyStats(systemMessagesCount: systemCount);
     }
 
-    // Garante ordem cronológica para cálculo de streaks, sessões e tempo de resposta.
     filteredUserMessages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
     final messagesByHour = List<int>.filled(24, 0);
@@ -103,11 +122,15 @@ class ChatStatisticsEngine {
     final weeklyMap = <DateTime, Map<String, int>>{};
     final monthlyMap = <DateTime, Map<String, int>>{};
     final dailyTotals = <DateTime, int>{};
+    final dailyLaughs = <DateTime, int>{};
 
     final wordCounts = <String, int>{};
     final emojiCounts = <String, int>{};
     final domainCounts = <String, int>{};
     final mediaBreakdown = <MessageMediaType, int>{};
+
+    /// Pares de interação (`"A\u0000B"` com A < B) -> acumulador
+    final pairAcc = <String, _PairAccumulator>{};
 
     final allCharLengths = <int>[];
     final participantAcc = <String, _ParticipantAccumulator>{};
@@ -118,12 +141,12 @@ class ChatStatisticsEngine {
     var deletedMessagesCount = 0;
     var linksCount = 0;
     var emojisCount = 0;
+    var totalLaughs = 0;
     var totalWords = 0;
     var totalChars = 0;
     var longestLen = 0;
     String? longestSender;
 
-    // Buckets de comprimento de mensagem (em caracteres)
     var b1To20 = 0;
     var b21To50 = 0;
     var b51To100 = 0;
@@ -132,6 +155,22 @@ class ChatStatisticsEngine {
     var b500Plus = 0;
 
     ChatMessage? previousMsg;
+    String? currentBurstSender;
+    var currentBurstLength = 0;
+
+    void flushBurst() {
+      final burstSender = currentBurstSender;
+      if (burstSender == null || currentBurstLength <= 0) return;
+      final acc = participantAcc[burstSender];
+      if (acc != null) {
+        if (currentBurstLength > acc.maxMonologueLength) {
+          acc.maxMonologueLength = currentBurstLength;
+        }
+        if (currentBurstLength >= _monologueThreshold) {
+          acc.monologueCount++;
+        }
+      }
+    }
 
     for (final msg in filteredUserMessages) {
       final sender = msg.sender!;
@@ -152,6 +191,15 @@ class ChatStatisticsEngine {
         acc.lastMessageAt = msg.timestamp;
       }
 
+      // 1b: Detector de monólogos (rajadas consecutivas do mesmo remetente)
+      if (currentBurstSender == sender) {
+        currentBurstLength++;
+      } else {
+        flushBurst();
+        currentBurstSender = sender;
+        currentBurstLength = 1;
+      }
+
       final dayKey = msg.dateOnly;
       acc.activeDays.add(dayKey);
 
@@ -169,21 +217,40 @@ class ChatStatisticsEngine {
       mBucket[sender] = (mBucket[sender] ?? 0) + 1;
 
       final hour = msg.timestamp.hour;
-      final weekdayIdx = msg.timestamp.weekday - 1; // 0 = Seg .. 6 = Dom
+      final weekdayIdx = msg.timestamp.weekday - 1;
       messagesByHour[hour]++;
       messagesByWeekday[weekdayIdx]++;
       heatmap[weekdayIdx][hour]++;
 
-      // Conversa iniciada & tempo de resposta
+      // Conversa iniciada, tempo de resposta & 1a Duplas Inseparáveis
       if (previousMsg == null) {
         acc.conversationStarters++;
       } else {
-        final gapMinutes = msg.timestamp.difference(previousMsg.timestamp).inSeconds / 60.0;
+        final gapMinutes =
+            msg.timestamp.difference(previousMsg.timestamp).inSeconds / 60.0;
         if (gapMinutes >= _conversationGapMinutes) {
           acc.conversationStarters++;
         } else if (previousMsg.sender != sender && gapMinutes >= 0) {
           acc.replyTimeSumMinutes += gapMinutes;
           acc.replyCount++;
+
+          if (gapMinutes <= _interactionWindowMinutes) {
+            final prevSender = previousMsg.sender!;
+            final isAFirst = prevSender.compareTo(sender) < 0;
+            final userA = isAFirst ? prevSender : sender;
+            final userB = isAFirst ? sender : prevSender;
+            final key = '$userA\u0000$userB';
+            final pAcc = pairAcc.putIfAbsent(
+              key,
+              () => _PairAccumulator(userA: userA, userB: userB),
+            );
+            // prevSender falou e sender respondeu (direção sender -> prevSender ou troca)
+            if (sender == userA) {
+              pAcc.aToB++;
+            } else {
+              pAcc.bToA++;
+            }
+          }
         }
       }
       previousMsg = msg;
@@ -242,7 +309,6 @@ class ChatStatisticsEngine {
           b500Plus++;
         }
 
-        // Vocabulário, links e emojis apenas em mensagens de texto reais
         if (msg.isTextMessage) {
           final urls = _urlRegex.allMatches(msg.content);
           var msgLinkCount = 0;
@@ -259,33 +325,61 @@ class ChatStatisticsEngine {
             acc.linkCount += msgLinkCount;
           }
 
-          // Remove URLs antes de contar palavras para não poluir o vocabulário
           final textWithoutUrls = msgLinkCount > 0
               ? msg.content.replaceAll(_urlRegex, ' ')
               : msg.content;
+
+          // Rastreia falas completas normalizadas para o Top 5 falas mais frequentes por usuário
+          final normalizedPhrase = _normalizePhrase(textWithoutUrls);
+          if (normalizedPhrase != null) {
+            acc.phraseCounts[normalizedPhrase] =
+                (acc.phraseCounts[normalizedPhrase] ?? 0) + 1;
+            acc.phraseDisplay.putIfAbsent(
+              normalizedPhrase,
+              () => textWithoutUrls.trim().replaceAll(RegExp(r'\s+'), ' '),
+            );
+          }
+
+          // 1c: Risômetro (risadas textuais + emojis de risada)
+          var msgLaughs = _laughTextRegex.allMatches(textWithoutUrls).length;
+
           for (final w in _extractWords(textWithoutUrls)) {
             final lower = w.toLowerCase();
             if (lower.length < 3) continue;
             if (int.tryParse(lower) != null) continue;
             if (kStopwords.contains(lower)) continue;
+            if (_laughTextRegex.hasMatch(lower)) continue;
             wordCounts[lower] = (wordCounts[lower] ?? 0) + 1;
+            acc.validWordCounts[lower] = (acc.validWordCounts[lower] ?? 0) + 1;
+            acc.totalValidWords++;
           }
 
-          // Emojis via grapheme clusters
           var msgEmojiCount = 0;
           for (final grapheme in msg.content.characters) {
             if (_emojiRegex.hasMatch(grapheme)) {
               msgEmojiCount++;
               emojiCounts[grapheme] = (emojiCounts[grapheme] ?? 0) + 1;
+              if (_laughEmojis.contains(grapheme)) {
+                msgLaughs++;
+              }
             }
           }
           if (msgEmojiCount > 0) {
             emojisCount += msgEmojiCount;
             acc.emojiCount += msgEmojiCount;
           }
+
+          if (msgLaughs > 0) {
+            totalLaughs += msgLaughs;
+            acc.laughCount += msgLaughs;
+            dailyLaughs[dayKey] = (dailyLaughs[dayKey] ?? 0) + msgLaughs;
+          }
         }
       }
     }
+
+    // Finaliza a última rajada/monólogo
+    flushBurst();
 
     final totalMessages = filteredUserMessages.length;
     final firstAt = filteredUserMessages.first.timestamp;
@@ -320,6 +414,16 @@ class ChatStatisticsEngine {
       }
     });
 
+    // Dia com mais risadas
+    DateTime? mostLaughsDay;
+    var mostLaughsDayCount = 0;
+    dailyLaughs.forEach((day, count) {
+      if (count > mostLaughsDayCount) {
+        mostLaughsDayCount = count;
+        mostLaughsDay = day;
+      }
+    });
+
     // Hora mais ativa
     var mostActiveHour = 0;
     var mostActiveHourCount = 0;
@@ -348,9 +452,62 @@ class ChatStatisticsEngine {
       }
     }
 
+    // 1d: Cálculo TF-IDF das Top 5 palavras-assinatura de cada participante
+    final userDocFreq = <String, int>{};
+    for (final acc in participantAcc.values) {
+      for (final word in acc.validWordCounts.keys) {
+        userDocFreq[word] = (userDocFreq[word] ?? 0) + 1;
+      }
+    }
+    final numUsers = math.max(1, participantAcc.length);
+
+    List<SignatureWord> computeTop5SignatureWords(_ParticipantAccumulator acc) {
+      if (acc.validWordCounts.isEmpty || acc.totalValidWords == 0) {
+        return const [];
+      }
+      // Se o participante tiver palavras usadas >= 2x, filtra palavras raras de 1x para evitar ruído.
+      final hasRepeated = acc.validWordCounts.values.any((c) => c >= 2);
+      final minCount = hasRepeated ? 2 : 1;
+
+      final scored = <SignatureWord>[];
+      acc.validWordCounts.forEach((word, count) {
+        if (count < minCount) return;
+        final tf = count / acc.totalValidWords;
+        final df = userDocFreq[word] ?? 1;
+        final idf = math.log((numUsers + 1.0) / (df + 0.5)) + 0.5;
+        final freqWeight = math.log(1.0 + count);
+        final score = tf * idf * freqWeight;
+        scored.add(SignatureWord(word: word, count: count, tfidfScore: score));
+      });
+
+      scored.sort((a, b) {
+        final cmp = b.tfidfScore.compareTo(a.tfidfScore);
+        if (cmp != 0) return cmp;
+        final countCmp = b.count.compareTo(a.count);
+        return countCmp != 0 ? countCmp : a.word.compareTo(b.word);
+      });
+      return scored.take(5).toList(growable: false);
+    }
+
+    // 1a: Duplas inseparáveis ordenadas
+    final topInteractionPairs = pairAcc.values
+        .map(
+          (p) => InteractionPairStat(
+            userA: p.userA,
+            userB: p.userB,
+            totalInteractions: p.aToB + p.bToA,
+            aToBCount: p.aToB,
+            bToACount: p.bToA,
+          ),
+        )
+        .toList()
+      ..sort((a, b) => b.totalInteractions.compareTo(a.totalInteractions));
+
     // Estatísticas por participante
     final participants = participantAcc.values.map((acc) {
       final measuredCount = acc.charLengths.length;
+      final sigWords = computeTop5SignatureWords(acc);
+      final topPhrases = _computeTop5Phrases(acc, sigWords);
       return ParticipantStats(
         name: acc.name,
         messageCount: acc.messageCount,
@@ -361,6 +518,11 @@ class ChatStatisticsEngine {
         deletedCount: acc.deletedCount,
         linkCount: acc.linkCount,
         emojiCount: acc.emojiCount,
+        laughCount: acc.laughCount,
+        maxMonologueLength: acc.maxMonologueLength,
+        monologueCount: acc.monologueCount,
+        signatureWords: sigWords,
+        topPhrases: topPhrases,
         totalWords: acc.totalWords,
         totalCharacters: acc.totalCharacters,
         avgCharacters: measuredCount == 0 ? 0 : acc.totalCharacters / measuredCount,
@@ -377,7 +539,6 @@ class ChatStatisticsEngine {
     }).toList()
       ..sort((a, b) => b.messageCount.compareTo(a.messageCount));
 
-    // Séries temporais (com preenchimento de dias/semanas/meses zerados para continuidade real)
     final dailySeries = _buildDailySeries(dailyMap, firstDay, lastDay, totalSpanDays);
     final weeklySeries = _buildWeeklySeries(weeklyMap, firstDay, lastDay);
     final monthlySeries = _buildMonthlySeries(monthlyMap, firstDay, lastDay);
@@ -393,6 +554,10 @@ class ChatStatisticsEngine {
       deletedMessagesCount: deletedMessagesCount,
       linksCount: linksCount,
       emojisCount: emojisCount,
+      totalLaughs: totalLaughs,
+      mostLaughsDay: mostLaughsDay,
+      mostLaughsDayCount: mostLaughsDayCount,
+      topInteractionPairs: topInteractionPairs.take(10).toList(growable: false),
       totalWords: totalWords,
       totalCharacters: totalChars,
       avgCharactersPerMessage: measuredTotal == 0 ? 0 : totalChars / measuredTotal,
@@ -442,7 +607,6 @@ class ChatStatisticsEngine {
     DateTime lastDay,
     int totalSpanDays,
   ) {
-    // Até ~4 anos (1500 dias), preenche todos os dias zerados para um eixo temporal fiel.
     if (totalSpanDays <= 1500) {
       final result = <TimeBucketStat>[];
       for (var i = 0; i < totalSpanDays; i++) {
@@ -527,6 +691,47 @@ class ChatStatisticsEngine {
     return DateTime(date.year, date.month, date.day - diffToMonday);
   }
 
+  static String? _normalizePhrase(String raw) {
+    final collapsed = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (collapsed.length < 2 || collapsed.length > 72) return null;
+    // Ignora mensagens que sejam apenas pontuação/símbolos
+    if (!_wordRegex.hasMatch(collapsed)) return null;
+    return collapsed.toLowerCase();
+  }
+
+  static List<CountEntry> _computeTop5Phrases(
+    _ParticipantAccumulator acc,
+    List<SignatureWord> fallbackWords,
+  ) {
+    if (acc.phraseCounts.isEmpty) {
+      return [
+        for (final w in fallbackWords.take(5))
+          CountEntry(label: w.word, count: w.count),
+      ];
+    }
+
+    // Prioriza falas realmente repetidas (>= 2x); se não houver suficientes, completa com as demais.
+    final entries = acc.phraseCounts.entries.toList()
+      ..sort((a, b) {
+        final cmp = b.value.compareTo(a.value);
+        if (cmp != 0) return cmp;
+        return a.key.length.compareTo(b.key.length);
+      });
+
+    final repeated = entries.where((e) => e.value >= 2).toList();
+    final source = repeated.length >= 2 ? repeated : entries;
+
+    return source
+        .take(5)
+        .map(
+          (e) => CountEntry(
+            label: acc.phraseDisplay[e.key] ?? e.key,
+            count: e.value,
+          ),
+        )
+        .toList(growable: false);
+  }
+
   static List<String> _extractWords(String text) {
     return _wordRegex.allMatches(text).map((m) => m.group(0)!).toList(growable: false);
   }
@@ -537,7 +742,6 @@ class ChatStatisticsEngine {
         !normalized.toLowerCase().startsWith('https://')) {
       normalized = 'https://$normalized';
     }
-    // Remove pontuação final comum (vírgula, ponto, parêntese).
     normalized = normalized.replaceAll(RegExp(r'[.,;:!?)\]]+$'), '');
     final uri = Uri.tryParse(normalized);
     if (uri == null || uri.host.isEmpty) return null;
@@ -576,6 +780,10 @@ class ChatStatisticsEngine {
       deletedMessagesCount: 0,
       linksCount: 0,
       emojisCount: 0,
+      totalLaughs: 0,
+      mostLaughsDay: null,
+      mostLaughsDayCount: 0,
+      topInteractionPairs: const [],
       totalWords: 0,
       totalCharacters: 0,
       avgCharactersPerMessage: 0,
@@ -613,6 +821,15 @@ class ChatStatisticsEngine {
   }
 }
 
+class _PairAccumulator {
+  _PairAccumulator({required this.userA, required this.userB});
+
+  final String userA;
+  final String userB;
+  int aToB = 0;
+  int bToA = 0;
+}
+
 class _ParticipantAccumulator {
   _ParticipantAccumulator({
     required this.name,
@@ -628,8 +845,12 @@ class _ParticipantAccumulator {
   int deletedCount = 0;
   int linkCount = 0;
   int emojiCount = 0;
+  int laughCount = 0;
+  int maxMonologueLength = 0;
+  int monologueCount = 0;
   int totalWords = 0;
   int totalCharacters = 0;
+  int totalValidWords = 0;
   int maxCharacters = 0;
   int conversationStarters = 0;
   double replyTimeSumMinutes = 0;
@@ -638,4 +859,7 @@ class _ParticipantAccumulator {
   DateTime lastMessageAt;
   final Set<DateTime> activeDays = <DateTime>{};
   final List<int> charLengths = <int>[];
+  final Map<String, int> validWordCounts = <String, int>{};
+  final Map<String, int> phraseCounts = <String, int>{};
+  final Map<String, String> phraseDisplay = <String, String>{};
 }

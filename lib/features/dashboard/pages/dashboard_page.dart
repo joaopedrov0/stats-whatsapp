@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
 import '../controllers/chat_controller.dart';
+import '../../wrapped/models/wrapped_story_data.dart';
+import '../../wrapped/pages/wrapped_stories_page.dart';
 import '../widgets/content_tab.dart';
 import '../widgets/filter_bar.dart';
 import '../widgets/overview_tab.dart';
@@ -40,8 +42,22 @@ class _DashboardPageState extends State<DashboardPage> {
     final stats = widget.controller.statistics!;
     final isWide = MediaQuery.sizeOf(context).width >= 900;
 
+    void openWrapped() {
+      if (stats.totalMessages == 0) return;
+      final wrappedData = WrappedStoryData.fromStatistics(chat, stats);
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => WrappedStoriesPage(data: wrappedData),
+        ),
+      );
+    }
+
     final currentTab = switch (_selectedIndex) {
-      0 => OverviewTab(chat: chat, stats: stats),
+      0 => OverviewTab(
+          chat: chat,
+          stats: stats,
+          onOpenWrapped: stats.totalMessages > 0 ? openWrapped : null,
+        ),
       1 => TimelineTab(
           stats: stats,
           granularity: widget.controller.granularity,
@@ -77,6 +93,15 @@ class _DashboardPageState extends State<DashboardPage> {
           ],
         ),
         actions: [
+          if (stats.totalMessages > 0)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: FilledButton.tonalIcon(
+                onPressed: openWrapped,
+                icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+                label: Text(isWide ? 'WhatsApp Wrapped' : 'Wrapped'),
+              ),
+            ),
           IconButton(
             tooltip: 'Importar outra conversa',
             onPressed: widget.controller.isLoading

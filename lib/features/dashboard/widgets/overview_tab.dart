@@ -12,10 +12,12 @@ class OverviewTab extends StatelessWidget {
     super.key,
     required this.chat,
     required this.stats,
+    this.onOpenWrapped,
   });
 
   final ParsedChat chat;
   final ChatStatistics stats;
+  final VoidCallback? onOpenWrapped;
 
   static const _weekdayNames = [
     'Segunda-feira',
@@ -102,6 +104,13 @@ class OverviewTab extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
+        if (onOpenWrapped != null) ...[
+          _WrappedPromoBanner(
+            groupName: chat.chatName,
+            onTap: onOpenWrapped!,
+          ),
+          const SizedBox(height: 16),
+        ],
         LayoutBuilder(
           builder: (context, constraints) {
             final width = constraints.maxWidth;
@@ -162,6 +171,21 @@ class OverviewTab extends StatelessWidget {
                     value: '${intFmt.format(stats.longestMessageLength)} caracteres'
                         '${stats.longestMessageSender != null ? ' (${stats.longestMessageSender})' : ''}',
                   ),
+                  if (stats.topInteractionPairs.isNotEmpty)
+                    _HighlightTile(
+                      icon: Icons.handshake_outlined,
+                      label: 'Dupla inseparável',
+                      value: '${stats.topInteractionPairs.first.userA} ↔ '
+                          '${stats.topInteractionPairs.first.userB} '
+                          '(${intFmt.format(stats.topInteractionPairs.first.totalInteractions)} interações)',
+                    ),
+                  if (stats.totalLaughs > 0)
+                    _HighlightTile(
+                      icon: Icons.sentiment_very_satisfied_rounded,
+                      label: 'Risômetro do grupo',
+                      value: '${intFmt.format(stats.totalLaughs)} risadas'
+                          '${stats.mostLaughsDay != null ? ' • Pico em ${dateFmt.format(stats.mostLaughsDay!)} (${stats.mostLaughsDayCount}x)' : ''}',
+                    ),
                   _HighlightTile(
                     icon: Icons.info_outline_rounded,
                     label: 'Metadados da exportação',
@@ -238,6 +262,94 @@ class OverviewTab extends StatelessWidget {
       case DateOrder.ymd:
         return 'AA-MM-DD';
     }
+  }
+}
+
+class _WrappedPromoBanner extends StatelessWidget {
+  const _WrappedPromoBanner({
+    required this.groupName,
+    required this.onTap,
+  });
+
+  final String groupName;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF064E3B),
+            Color(0xFF0F172A),
+            Color(0xFF312E81),
+          ],
+        ),
+      ),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.whatsappTeal.withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.auto_awesome_rounded,
+                    color: Color(0xFF5EEAD4),
+                    size: 26,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'WhatsApp Wrapped (Modo Stories + MP4)',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Assista à retrospectiva animada de "$groupName" com trilha sonora e exporte em PNG ou vídeo MP4 100% offline.',
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.78),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                FilledButton.icon(
+                  onPressed: onTap,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppTheme.whatsappTeal,
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: const Text('Assistir'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../storage/saved_chat_repository.dart';
 import '../controllers/chat_controller.dart';
 import '../widgets/settings_dialog.dart';
 import '../widgets/update_dialog.dart';
@@ -199,6 +201,17 @@ class HomePage extends StatelessWidget {
                 ),
                 const SizedBox(height: 16),
 
+                // Análises salvas localmente (100% offline)
+                if (controller.savedChats.isNotEmpty) ...[
+                  _SavedChatsCard(
+                    savedChats: controller.savedChats,
+                    isLoading: controller.isLoading,
+                    onOpen: (id) => controller.openSavedChat(id),
+                    onDelete: (id) => controller.deleteSavedChat(id),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
                 // Guia de como exportar
                 Card(
                   child: Padding(
@@ -251,6 +264,100 @@ class HomePage extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SavedChatsCard extends StatelessWidget {
+  const _SavedChatsCard({
+    required this.savedChats,
+    required this.isLoading,
+    required this.onOpen,
+    required this.onDelete,
+  });
+
+  final List<SavedChatSummary> savedChats;
+  final bool isLoading;
+  final ValueChanged<String> onOpen;
+  final ValueChanged<String> onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dateFmt = DateFormat('dd/MM/yyyy');
+    final intFmt = NumberFormat.decimalPattern('pt_BR');
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  Icons.history_rounded,
+                  size: 20,
+                  color: theme.colorScheme.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Análises Salvas no Dispositivo (${savedChats.length})',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Text(
+                  'Reabra offline em 1 clique',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            for (var i = 0; i < savedChats.length; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                leading: CircleAvatar(
+                  backgroundColor: AppTheme.whatsappTeal.withValues(alpha: 0.14),
+                  foregroundColor: AppTheme.whatsappTeal,
+                  child: const Icon(Icons.forum_outlined, size: 20),
+                ),
+                title: Text(
+                  savedChats[i].chatName,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${intFmt.format(savedChats[i].messageCount)} msgs • '
+                  '${savedChats[i].participantCount} pessoas'
+                  '${savedChats[i].firstMessageAt != null && savedChats[i].lastMessageAt != null ? ' • ${dateFmt.format(savedChats[i].firstMessageAt!)} – ${dateFmt.format(savedChats[i].lastMessageAt!)}' : ''}',
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Remover análise salva',
+                      onPressed: isLoading ? null : () => onDelete(savedChats[i].id),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                    ),
+                    FilledButton.tonal(
+                      onPressed: isLoading ? null : () => onOpen(savedChats[i].id),
+                      child: const Text('Abrir'),
+                    ),
+                  ],
+                ),
+                onTap: isLoading ? null : () => onOpen(savedChats[i].id),
+              ),
+            ],
+          ],
         ),
       ),
     );

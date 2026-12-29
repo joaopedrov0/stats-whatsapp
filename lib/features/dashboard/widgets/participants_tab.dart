@@ -76,7 +76,7 @@ class _ParticipantsTabState extends State<ParticipantsTab> {
             );
             final replyCard = SectionCard(
               title: 'Tempo Médio de Resposta',
-              subtitle: 'Intervalo médio ao responder outro participante (em até 4h)',
+              subtitle: 'Mais rápidos e mais demorados ao responder outro participante (em até 4h)',
               child: _buildReplyTimeList(context, participants),
             );
 
@@ -98,6 +98,72 @@ class _ParticipantsTabState extends State<ParticipantsTab> {
               ],
             );
           },
+        ),
+        const SizedBox(height: 16),
+
+        // 1a Duplas Inseparáveis & 1b Monólogos / 1c Risômetro
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final pairsCard = SectionCard(
+              title: 'Duplas Inseparáveis (Interações)',
+              subtitle: 'Pares que mais trocam respostas diretas entre si (janela de 2h)',
+              child: _buildInteractionPairs(context, widget.stats.topInteractionPairs, intFmt),
+            );
+
+            final laughsAndMonologues = Column(
+              children: [
+                SectionCard(
+                  title: 'Risômetro do Grupo',
+                  subtitle: widget.stats.totalLaughs > 0
+                      ? '${intFmt.format(widget.stats.totalLaughs)} risadas no total'
+                          '${widget.stats.mostLaughsDay != null ? ' • Dia mais engraçado: ${DateFormat('dd/MM/yyyy').format(widget.stats.mostLaughsDay!)} (${widget.stats.mostLaughsDayCount}x)' : ''}'
+                      : 'Nenhuma risada detectada (kkk, haha, rsrs, 😂, 🤣)',
+                  child: _buildLaughRanking(context, participants, intFmt),
+                ),
+                const SizedBox(height: 16),
+                SectionCard(
+                  title: 'Detector de Monólogos & Vácuo',
+                  subtitle: 'Maior rajada de mensagens seguidas da mesma pessoa sem interrupção',
+                  child: _buildMonologuesList(context, participants, intFmt),
+                ),
+              ],
+            );
+
+            if (constraints.maxWidth >= 860) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: pairsCard),
+                  const SizedBox(width: 16),
+                  Expanded(child: laughsAndMonologues),
+                ],
+              );
+            }
+            return Column(
+              children: [
+                pairsCard,
+                const SizedBox(height: 16),
+                laughsAndMonologues,
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 16),
+
+        // Top 5 Falas Mais Frequentes por Usuário
+        SectionCard(
+          title: 'Top 5 Falas Mais Frequentes por Usuário',
+          subtitle: 'Mensagens e expressões que cada participante mais repete na conversa',
+          child: _buildTopPhrasesGrid(context, participants),
+        ),
+        const SizedBox(height: 16),
+
+        // 1d Top 5 Palavras-Assinatura (TF-IDF) de cada usuário
+        SectionCard(
+          title: 'Top 5 Palavras-Assinatura por Participante (TF-IDF)',
+          subtitle:
+              'Termos que cada pessoa usa proporcionalmente muito mais do que o restante do grupo',
+          child: _buildSignatureWordsGrid(context, participants),
         ),
         const SizedBox(height: 16),
 
@@ -124,6 +190,8 @@ class _ParticipantsTabState extends State<ParticipantsTab> {
                 DataColumn(label: Text('Apagadas'), numeric: true),
                 DataColumn(label: Text('Links'), numeric: true),
                 DataColumn(label: Text('Emojis'), numeric: true),
+                DataColumn(label: Text('Risadas'), numeric: true),
+                DataColumn(label: Text('Maior monólogo'), numeric: true),
               ],
               rows: [
                 for (var i = 0; i < participants.length; i++)
@@ -165,6 +233,8 @@ class _ParticipantsTabState extends State<ParticipantsTab> {
                       DataCell(Text(intFmt.format(participants[i].deletedCount))),
                       DataCell(Text(intFmt.format(participants[i].linkCount))),
                       DataCell(Text(intFmt.format(participants[i].emojiCount))),
+                      DataCell(Text(intFmt.format(participants[i].laughCount))),
+                      DataCell(Text('${participants[i].maxMonologueLength}x')),
                     ],
                   ),
               ],
@@ -379,6 +449,403 @@ class _ParticipantsTabState extends State<ParticipantsTab> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _buildInteractionPairs(
+    BuildContext context,
+    List<InteractionPairStat> pairs,
+    NumberFormat intFmt,
+  ) {
+    if (pairs.isEmpty) {
+      return const Text(
+        'Sem trocas diretas suficientes entre pares de participantes no período filtrado.',
+      );
+    }
+
+    final maxTotal = math.max(1, pairs.first.totalInteractions);
+    return Column(
+      children: [
+        for (var i = 0; i < pairs.length && i < 8; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (i == 0) ...[
+                      Icon(
+                        Icons.handshake_rounded,
+                        size: 16,
+                        color: AppTheme.participantColor(0),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        '${i == 0 ? '' : '${i + 1}. '}'
+                        '${pairs[i].userA} ↔ ${pairs[i].userB}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Text(
+                      '${intFmt.format(pairs[i].totalInteractions)} trocas',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(5),
+                  child: LinearProgressIndicator(
+                    value: pairs[i].totalInteractions / maxTotal,
+                    minHeight: 7,
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      AppTheme.participantColor(i),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${pairs[i].userA} respondeu ${pairs[i].aToBCount}x • '
+                  '${pairs[i].userB} respondeu ${pairs[i].bToACount}x',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildLaughRanking(
+    BuildContext context,
+    List<ParticipantStats> participants,
+    NumberFormat intFmt,
+  ) {
+    final sorted = participants.where((p) => p.laughCount > 0).toList()
+      ..sort((a, b) => b.laughCount.compareTo(a.laughCount));
+    if (sorted.isEmpty) {
+      return const Text('Nenhuma risada encontrada nas mensagens filtradas.');
+    }
+
+    final maxVal = math.max(1, sorted.first.laughCount);
+    return Column(
+      children: [
+        for (var i = 0; i < sorted.length && i < 6; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (i == 0) ...[
+                      const Icon(
+                        Icons.sentiment_very_satisfied_rounded,
+                        size: 16,
+                        color: Color(0xFFF59E0B),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        sorted[i].name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      '${intFmt.format(sorted[i].laughCount)} risadas',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(5),
+                  child: LinearProgressIndicator(
+                    value: sorted[i].laughCount / maxVal,
+                    minHeight: 6,
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFF59E0B)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMonologuesList(
+    BuildContext context,
+    List<ParticipantStats> participants,
+    NumberFormat intFmt,
+  ) {
+    final sorted = List<ParticipantStats>.from(participants)
+      ..sort((a, b) {
+        final cmp = b.maxMonologueLength.compareTo(a.maxMonologueLength);
+        return cmp != 0 ? cmp : b.monologueCount.compareTo(a.monologueCount);
+      });
+    final maxBurst = sorted.isEmpty ? 1 : math.max(1, sorted.first.maxMonologueLength);
+
+    return Column(
+      children: [
+        for (var i = 0; i < sorted.length && i < 6; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    if (i == 0) ...[
+                      const Icon(
+                        Icons.record_voice_over_rounded,
+                        size: 16,
+                        color: Color(0xFF8B5CF6),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    Expanded(
+                      child: Text(
+                        sorted[i].name,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    Text(
+                      '${sorted[i].maxMonologueLength} seguidas'
+                      '${sorted[i].monologueCount > 0 ? ' (${intFmt.format(sorted[i].monologueCount)} monólogos 4+)' : ''}',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(5),
+                  child: LinearProgressIndicator(
+                    value: sorted[i].maxMonologueLength / maxBurst,
+                    minHeight: 6,
+                    valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF8B5CF6)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTopPhrasesGrid(
+    BuildContext context,
+    List<ParticipantStats> participants,
+  ) {
+    final withPhrases = participants
+        .where((p) => p.topPhrases.isNotEmpty)
+        .take(16)
+        .toList();
+    if (withPhrases.isEmpty) {
+      return const Text(
+        'Sem falas suficientes para exibir o ranking por usuário.',
+      );
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 960
+            ? 3
+            : constraints.maxWidth >= 600
+                ? 2
+                : 1;
+        const spacing = 12.0;
+        final itemW = (constraints.maxWidth - spacing * (cols - 1)) / cols;
+
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (var i = 0; i < withPhrases.length; i++)
+              Container(
+                width: itemW,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: AppTheme.participantColor(i),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            withPhrases[i].name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    for (var pIdx = 0; pIdx < withPhrases[i].topPhrases.length; pIdx++)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 6),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${pIdx + 1}. ',
+                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: colorScheme.onSurfaceVariant,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                '"${withPhrases[i].topPhrases[pIdx].label}"',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: pIdx == 0 ? FontWeight.w700 : FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '${withPhrases[i].topPhrases[pIdx].count}x',
+                              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: AppTheme.participantColor(i),
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildSignatureWordsGrid(
+    BuildContext context,
+    List<ParticipantStats> participants,
+  ) {
+    final withWords = participants
+        .where((p) => p.signatureWords.isNotEmpty)
+        .take(16)
+        .toList();
+    if (withWords.isEmpty) {
+      return const Text(
+        'Sem vocabulário suficiente para calcular palavras-assinatura.',
+      );
+    }
+
+    final colorScheme = Theme.of(context).colorScheme;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final cols = constraints.maxWidth >= 960
+            ? 3
+            : constraints.maxWidth >= 600
+                ? 2
+                : 1;
+        const spacing = 12.0;
+        final itemW = (constraints.maxWidth - spacing * (cols - 1)) / cols;
+
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (var i = 0; i < withWords.length; i++)
+              Container(
+                width: itemW,
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: colorScheme.outlineVariant.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: AppTheme.participantColor(i),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            withWords[i].name,
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (var w = 0; w < withWords[i].signatureWords.length; w++)
+                          Chip(
+                            visualDensity: VisualDensity.compact,
+                            backgroundColor: w == 0
+                                ? AppTheme.participantColor(i).withValues(alpha: 0.18)
+                                : null,
+                            label: Text(
+                              '${withWords[i].signatureWords[w].word} '
+                              '(${withWords[i].signatureWords[w].count}x)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: w == 0 ? FontWeight.w700 : FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        );
+      },
     );
   }
 

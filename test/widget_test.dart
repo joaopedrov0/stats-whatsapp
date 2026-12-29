@@ -6,14 +6,18 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:stats_whatsapp/features/dashboard/controllers/chat_controller.dart';
+import 'package:stats_whatsapp/features/storage/saved_chat_repository.dart';
 import 'package:stats_whatsapp/features/updates/services/github_update_service.dart';
 import 'package:stats_whatsapp/main.dart';
 
-ChatController _createTestController() {
+ChatController _createTestController(Directory tempDir) {
   final mockService = GitHubUpdateService(
     httpClient: MockClient((_) async => http.Response('{}', 404)),
   );
-  return ChatController(updateService: mockService);
+  return ChatController(
+    updateService: mockService,
+    savedChatRepository: SavedChatRepository(storageDir: tempDir),
+  );
 }
 
 void main() {
@@ -26,7 +30,10 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    final controller = _createTestController();
+    final tempDir = Directory.systemTemp.createTempSync('stats_wa_widget_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+
+    final controller = _createTestController(tempDir);
     addTearDown(controller.dispose);
 
     await tester.pumpWidget(StatsWhatsAppApp(controller: controller));
@@ -66,13 +73,17 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
 
-    final controller = _createTestController();
+    final tempDir = Directory.systemTemp.createTempSync('stats_wa_widget2_');
+    addTearDown(() => tempDir.deleteSync(recursive: true));
+
+    final controller = _createTestController(tempDir);
     addTearDown(controller.dispose);
 
     final bytes = File('test/fixtures/sample_chat.zip').readAsBytesSync();
     await controller.loadFromBytes(
       bytes,
       fileName: 'WhatsApp Chat with Chat Público experimental.zip',
+      persistLocally: false,
     );
 
     await tester.pumpWidget(StatsWhatsAppApp(controller: controller));

@@ -13,7 +13,13 @@ A única funcionalidade que utiliza internet é a verificação opcional de nova
 - **Participantes**:
   - Gráfico de **tamanho médio das mensagens por pessoa** (alternável entre caracteres e palavras).
   - Quem mais inicia conversas (após 4h+ de silêncio) e **tempo médio de resposta**.
+  - **Duplas Inseparáveis** (pares que mais trocam respostas), **Risômetro** (ranking de risadas e dia mais engraçado), **Detector de Monólogos & Vácuo**, **Top 5 falas mais frequentes por usuário** e **Top 5 palavras-assinatura (TF-IDF)** por pessoa.
   - Tabela detalhada completa por participante.
+- **WhatsApp Wrapped (Modo Stories + Exportação PNG e MP4 offline)**:
+  - Experiência interativa 9:16 com **9 stories** (10 segundos por story), motion design com ícones vetoriais, **5 temas visuais** (*Neon Pulse*, *Vaporwave*, *WhatsApp Clássico*, *Minimalista Claro*, *Cyberpunk*) e **anonimização em 1 clique** (*Nomes reais*, *Anônimo* ou *Iniciais*).
+  - **Trilha sonora 100% offline** sintetizada em Dart puro (*Neon Pulse* 116 BPM e *Lo-Fi Chill* 88 BPM) ou áudio local (`.mp3`/`.wav`/`.m4a`).
+  - Exportação de **cards PNG (1080×1920)** e **vídeo MP4 com áudio** (FFmpeg no Desktop e `MediaCodec` nativo no Android).
+- **Biblioteca Local Offline**: cada conversa importada é salva localmente em formato compactado (`gzip`) para reabrir em 1 clique sem precisar reimportar o arquivo.
 - **Padrões Temporais**:
   - **Mapa de calor (Heatmap)** Dia da Semana × Hora do Dia.
   - Distribuição por hora do dia (0h–23h) e por dia da semana (Seg–Dom).

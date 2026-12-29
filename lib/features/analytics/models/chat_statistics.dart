@@ -25,6 +25,34 @@ class CountEntry {
   final int count;
 }
 
+class SignatureWord {
+  const SignatureWord({
+    required this.word,
+    required this.count,
+    required this.tfidfScore,
+  });
+
+  final String word;
+  final int count;
+  final double tfidfScore;
+}
+
+class InteractionPairStat {
+  const InteractionPairStat({
+    required this.userA,
+    required this.userB,
+    required this.totalInteractions,
+    required this.aToBCount,
+    required this.bToACount,
+  });
+
+  final String userA;
+  final String userB;
+  final int totalInteractions;
+  final int aToBCount;
+  final int bToACount;
+}
+
 class LengthBucket {
   const LengthBucket({
     required this.label,
@@ -50,6 +78,11 @@ class ParticipantStats {
     required this.deletedCount,
     required this.linkCount,
     required this.emojiCount,
+    required this.laughCount,
+    required this.maxMonologueLength,
+    required this.monologueCount,
+    required this.signatureWords,
+    required this.topPhrases,
     required this.totalWords,
     required this.totalCharacters,
     required this.avgCharacters,
@@ -72,6 +105,22 @@ class ParticipantStats {
   final int deletedCount;
   final int linkCount;
   final int emojiCount;
+
+  /// 1c: Total de risadas enviadas pelo participante (kkk, haha, rsrs, 😂, 🤣, etc.).
+  final int laughCount;
+
+  /// 1b: Maior sequência de mensagens seguidas sem interrupção (monólogo).
+  final int maxMonologueLength;
+
+  /// 1b: Quantidade de rajadas com >= 4 mensagens seguidas sem resposta.
+  final int monologueCount;
+
+  /// 1d: Top 5 palavras-assinatura calculadas por TF-IDF específico do usuário.
+  final List<SignatureWord> signatureWords;
+
+  /// Top 5 falas/mensagens mais frequentes enviadas pelo usuário.
+  final List<CountEntry> topPhrases;
+
   final int totalWords;
   final int totalCharacters;
   final double avgCharacters;
@@ -95,6 +144,10 @@ class ChatStatistics {
     required this.deletedMessagesCount,
     required this.linksCount,
     required this.emojisCount,
+    required this.totalLaughs,
+    required this.mostLaughsDay,
+    required this.mostLaughsDayCount,
+    required this.topInteractionPairs,
     required this.totalWords,
     required this.totalCharacters,
     required this.avgCharactersPerMessage,
@@ -138,6 +191,14 @@ class ChatStatistics {
   final int deletedMessagesCount;
   final int linksCount;
   final int emojisCount;
+
+  /// 1c: Risômetro do grupo.
+  final int totalLaughs;
+  final DateTime? mostLaughsDay;
+  final int mostLaughsDayCount;
+
+  /// 1a: Duplas inseparáveis (pares de participantes que mais trocam respostas).
+  final List<InteractionPairStat> topInteractionPairs;
 
   final int totalWords;
   final int totalCharacters;
