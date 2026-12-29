@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:stats_whatsapp/features/updates/models/release_info.dart';
+import 'package:stats_whatsapp/features/updates/services/app_updater_service.dart';
 import 'package:stats_whatsapp/features/updates/services/github_update_service.dart';
 
 void main() {
@@ -106,6 +107,36 @@ void main() {
       );
       expect(empty.status, UpdateStatus.notConfigured);
       expect(GitHubUpdateService.isValidRepository('joaopedrov0/stats-whatsapp'), isTrue);
+    });
+
+    test('AppUpdaterService.findPlatformAsset selects matching asset for current OS', () {
+      const release = ReleaseInfo(
+        tagName: 'v0.3.0',
+        version: '0.3.0',
+        title: 'v0.3.0',
+        notes: 'Notas',
+        htmlUrl: 'https://github.com/joaopedrov0/stats-whatsapp/releases/tag/v0.3.0',
+        publishedAt: null,
+        assets: [
+          ReleaseAsset(
+            name: 'stats-whatsapp-android-v0.3.0.apk',
+            downloadUrl: 'https://example.com/app.apk',
+            sizeBytes: 25000000,
+          ),
+          ReleaseAsset(
+            name: 'stats-whatsapp-windows-v0.3.0.zip',
+            downloadUrl: 'https://example.com/win.zip',
+            sizeBytes: 18000000,
+          ),
+        ],
+      );
+
+      final asset = AppUpdaterService.findPlatformAsset(release);
+      if (Platform.isWindows) {
+        expect(asset?.name, 'stats-whatsapp-windows-v0.3.0.zip');
+      } else if (Platform.isAndroid) {
+        expect(asset?.name, 'stats-whatsapp-android-v0.3.0.apk');
+      }
     });
   });
 }

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../updates/models/release_info.dart';
+import '../../updates/services/app_updater_service.dart';
 import '../controllers/chat_controller.dart';
 import 'settings_dialog.dart';
 
@@ -10,21 +11,65 @@ class UpdateDialog extends StatefulWidget {
   const UpdateDialog({
     super.key,
     required this.controller,
+    this.autoCheck = true,
   });
 
   final ChatController controller;
+  final bool autoCheck;
 
   @override
   State<UpdateDialog> createState() => _UpdateDialogState();
 }
 
 class _UpdateDialogState extends State<UpdateDialog> {
+  bool _isInstalling = false;
+  bool _cancelRequested = false;
+  AppUpdateProgress? _downloadProgress;
+  String? _installError;
+
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      widget.controller.checkForUpdates();
+    if (widget.autoCheck) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.controller.checkForUpdates();
+      });
+    }
+  }
+
+  Future<void> _startUpdate(ReleaseInfo release) async {
+    setState(() {
+      _isInstalling = true;
+      _cancelRequested = false;
+      _installError = null;
+      _downloadProgress = const AppUpdateProgress(
+        downloadedBytes: 0,
+        totalBytes: 0,
+        stageLabel: 'Iniciando download...',
+      );
     });
+
+    try {
+      await AppUpdaterService.downloadAndInstall(
+        release: release,
+        isCancelled: () => _cancelRequested,
+        onProgress: (p) {
+          if (mounted) {
+            setState(() => _downloadProgress = p);
+          }
+        },
+      );
+      if (mounted && !_cancelRequested) {
+        setState(() => _isInstalling = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isInstalling = false;
+          _installError = e.toString();
+        });
+      }
+    }
   }
 
   @override
@@ -57,28 +102,68 @@ class _UpdateDialogState extends State<UpdateDialog> {
                       ],
                     ),
                   )
-                : _buildResultBody(context, result),
+                : _isInstalling
+                    ? _buildDownloadProgress(context)
+                    : _buildResultBody(context, result),
           ),
           actions: [
-            if (!checking)
-              TextButton.icon(
-                onPressed: () => widget.controller.checkForUpdates(),
-                icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Verificar novamente'),
+            if (_isInstalling)
+              TextButton(
+                onPressed: () => setState(() => _cancelRequested = true),
+                child: const Text('Cancelar download'),
+              )
+            else ...[
+              if (!checking)
+                TextButton.icon(
+                  onPressed: () => widget.controller.checkForUpdates(),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: const Text('Verificar novamente'),
+                ),
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Fechar'),
               ),
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Fechar'),
-            ),
+            ],
           ],
         );
       },
     );
   }
 
+  Widget _buildDownloadProgress(BuildContext context) {
+    final p = _downloadProgress;
+    final downloadedMb = ((p?.downloadedBytes ?? 0) / (1024 * 1024)).toStringAsFixed(1);
+    final totalMb = ((p?.totalBytes ?? 0) / (1024 * 1024)).toStringAsFixed(1);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          LinearProgressIndicator(value: p?.fraction),
+          const SizedBox(height: 14),
+          Text(
+            p?.stageLabel ?? 'Baixando atualização...',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+          if ((p?.totalBytes ?? 0) > 0) ...[
+            const SizedBox(height: 4),
+            Text(
+              '$downloadedMb MB / $totalMb MB',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildResultBody(BuildContext context, UpdateCheckResult? result) {
     if (result == null) {
-      return const Text('Clique em "Verificar novamente" para checar novas releases.');
+      return const Text(
+        'Clique em "Verificar novamente" para checar novas releases.',
+      );
     }
 
     final colorScheme = Theme.of(context).colorScheme;
@@ -87,6 +172,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     switch (result.status) {
       case UpdateStatus.updateAvailable:
         final release = result.latestRelease!;
+        final platformAsset = AppUpdaterService.findPlatformAsset(release);
         return SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -100,8 +186,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.new_releases_rounded,
-                        color: colorScheme.onPrimaryContainer),
+                    Icon(
+                      Icons.new_releases_rounded,
+                      color: colorScheme.onPrimaryContainer,
+                    ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: Column(
@@ -153,11 +241,30 @@ class _UpdateDialogState extends State<UpdateDialog> {
                   ),
                 ),
               ],
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: () => _openUrl(release.htmlUrl),
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: const Text('Abrir release no GitHub'),
+              if (_installError != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  _installError!,
+                  style: TextStyle(color: colorScheme.error, fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: 16),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (platformAsset != null)
+                    FilledButton.icon(
+                      onPressed: () => _startUpdate(release),
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Baixar e atualizar agora'),
+                    ),
+                  OutlinedButton.icon(
+                    onPressed: () => _openUrl(release.htmlUrl),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                    label: const Text('Abrir no GitHub'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -227,7 +334,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    result.errorMessage ?? 'Não foi possível verificar atualizações.',
+                    result.errorMessage ??
+                        'Não foi possível verificar atualizações.',
                   ),
                 ),
               ],

@@ -80,6 +80,22 @@ class FilterBar extends StatelessWidget {
             label: Text(participantsLabel),
             onPressed: () => _pickParticipants(context, allParticipants),
           ),
+          // Ignorar usuários (ex.: Meta AI / bots)
+          ActionChip(
+            avatar: Icon(
+              Icons.person_off_outlined,
+              size: 18,
+              color: filter.ignoredParticipants.isNotEmpty
+                  ? colorScheme.error
+                  : null,
+            ),
+            label: Text(
+              filter.ignoredParticipants.isEmpty
+                  ? 'Ignorar usuários'
+                  : 'Ignorados (${filter.ignoredParticipants.length})',
+            ),
+            onPressed: () => _pickIgnoredParticipants(context, allParticipants),
+          ),
           // Toggle mídia no tamanho médio
           FilterChip(
             label: const Text('Incluir mídia no tamanho médio'),
@@ -244,6 +260,123 @@ class FilterBar extends StatelessWidget {
 
     if (result != null) {
       onFilterChanged(filter.copyWith(selectedParticipants: result));
+    }
+  }
+
+  Future<void> _pickIgnoredParticipants(
+    BuildContext context,
+    List<String> allParticipants,
+  ) async {
+    final current = Set<String>.from(filter.ignoredParticipants);
+    var search = '';
+
+    bool looksLikeBot(String name) {
+      final lower = name.toLowerCase();
+      return lower.contains('meta ai') ||
+          lower.endsWith(' bot') ||
+          lower == 'bot' ||
+          lower.contains('assistente');
+    }
+
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            final filtered = search.isEmpty
+                ? allParticipants
+                : allParticipants
+                    .where((p) => p.toLowerCase().contains(search.toLowerCase()))
+                    .toList();
+
+            return AlertDialog(
+              title: const Text('Ignorar usuários / bots'),
+              content: SizedBox(
+                width: 400,
+                height: 410,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Usuários marcados aqui são excluídos de todas as estatísticas e do WhatsApp Wrapped.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Buscar usuário ou bot (ex: Meta AI)...',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setState(() => search = v),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => setState(() {
+                            for (final p in allParticipants) {
+                              if (looksLikeBot(p)) current.add(p);
+                            }
+                          }),
+                          child: const Text('Marcar bots (Meta AI)'),
+                        ),
+                        TextButton(
+                          onPressed: () => setState(() => current.clear()),
+                          child: const Text('Limpar ignorados'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, idx) {
+                          final name = filtered[idx];
+                          final isIgnored = current.contains(name);
+                          return CheckboxListTile(
+                            dense: true,
+                            value: isIgnored,
+                            title: Text(name, overflow: TextOverflow.ellipsis),
+                            subtitle: looksLikeBot(name)
+                                ? const Text('Possível bot')
+                                : null,
+                            onChanged: (checked) {
+                              setState(() {
+                                if (checked == true) {
+                                  current.add(name);
+                                } else {
+                                  current.remove(name);
+                                }
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(current),
+                  child: const Text('Aplicar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result != null) {
+      onFilterChanged(filter.copyWith(ignoredParticipants: result));
     }
   }
 }

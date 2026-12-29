@@ -47,7 +47,12 @@ class _DashboardPageState extends State<DashboardPage> {
       final wrappedData = WrappedStoryData.fromStatistics(chat, stats);
       Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => WrappedStoriesPage(data: wrappedData),
+          builder: (_) => WrappedStoriesPage(
+            data: wrappedData,
+            sourceChat: chat,
+            initialFilter: widget.controller.filter,
+            onFilterUpdated: widget.controller.updateFilter,
+          ),
         ),
       );
     }

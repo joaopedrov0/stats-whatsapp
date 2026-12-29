@@ -42,7 +42,8 @@ class ChatController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   DateOrderPreference _dateOrderPreference = DateOrderPreference.auto;
   String _githubRepository = AppConfig.defaultGithubRepo;
-  String _currentAppVersion = '0.2.0';
+  String _currentAppVersion = '0.3.0';
+  bool _updatePromptShown = false;
 
   bool _isCheckingUpdate = false;
   UpdateCheckResult? _lastUpdateCheck;
@@ -65,6 +66,12 @@ class ChatController extends ChangeNotifier {
 
   bool get isCheckingUpdate => _isCheckingUpdate;
   UpdateCheckResult? get lastUpdateCheck => _lastUpdateCheck;
+  bool get shouldShowUpdatePrompt =>
+      !_updatePromptShown && _lastUpdateCheck?.hasUpdate == true;
+
+  void markUpdatePromptShown() {
+    _updatePromptShown = true;
+  }
 
   Future<void> initialize() async {
     _currentAppVersion = await _updateService.getCurrentVersion();
@@ -95,6 +102,9 @@ class ChatController extends ChangeNotifier {
     }
     await refreshSavedChats();
     notifyListeners();
+
+    // Verifica silenciosamente novas releases no GitHub em segundo plano (sem atrapalhar uso offline).
+    checkForUpdates();
   }
 
   Future<void> refreshSavedChats() async {

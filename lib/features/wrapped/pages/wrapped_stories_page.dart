@@ -5,22 +5,31 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/theme/app_theme.dart';
+import '../../analytics/models/analytics_filter.dart';
+import '../../analytics/services/chat_statistics_engine.dart';
+import '../../parser/models/parsed_chat.dart';
 import '../models/wrapped_config.dart';
 import '../models/wrapped_story_data.dart';
 import '../services/wrapped_audio_synth.dart';
 import '../services/wrapped_canvas_renderer.dart';
 import '../services/wrapped_exporter.dart';
 
-/// Tela de Experiência Stories 9:16 em tempo real (60fps) com trilha sonora offline
-/// e exportação direta de cards PNG ou vídeo MP4 (com áudio embutido).
+/// Tela de Experiência Stories 9:16 em tempo real (60fps) com trilha sonora contínua offline,
+/// 1 ideia por story, filtro de ignorar usuários/bots e exportação PNG/MP4.
 class WrappedStoriesPage extends StatefulWidget {
   const WrappedStoriesPage({
     super.key,
     required this.data,
+    this.sourceChat,
+    this.initialFilter,
+    this.onFilterUpdated,
     this.enableAudio = true,
   });
 
   final WrappedStoryData data;
+  final ParsedChat? sourceChat;
+  final AnalyticsFilter? initialFilter;
+  final ValueChanged<AnalyticsFilter>? onFilterUpdated;
 
   /// Pode ser desativado em testes de widget sem dispositivo de áudio.
   final bool enableAudio;
@@ -33,6 +42,9 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     with SingleTickerProviderStateMixin {
   late AnimationController _slideController;
   AudioPlayer? _audioPlayer;
+
+  late WrappedStoryData _activeData;
+  late AnalyticsFilter _activeFilter;
 
   int _currentSlide = 0;
   bool _isPaused = false;
@@ -47,15 +59,24 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     anonymizeMode: WrappedAnonymizeMode.none,
   );
 
-  WrappedStoryData get _displayData => widget.data.anonymized(_config.anonymizeMode);
+  WrappedStoryData get _displayData => _activeData.anonymized(_config.anonymizeMode);
+
+  double get _currentSlideDurationSec {
+    if (_activeData.slides.isEmpty) return WrappedExportConfig.fixedSecondsPerSlide;
+    final idx = _currentSlide.clamp(0, _activeData.slides.length - 1);
+    return _activeData.slides[idx].durationSeconds;
+  }
 
   @override
   void initState() {
     super.initState();
+    _activeData = widget.data;
+    _activeFilter = widget.initialFilter ?? const AnalyticsFilter();
+
     _slideController = AnimationController(
       vsync: this,
       duration: Duration(
-        milliseconds: (_config.secondsPerSlide * 1000).round(),
+        milliseconds: (_currentSlideDurationSec * 1000).round(),
       ),
     )..addStatusListener(_onSlideStatus);
 
@@ -74,13 +95,27 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     super.dispose();
   }
 
+  void _syncControllerDurationAndStart({bool restart = true}) {
+    _slideController.duration = Duration(
+      milliseconds: (_currentSlideDurationSec * 1000).round(),
+    );
+    if (restart) {
+      _slideController.forward(from: 0.0);
+    } else {
+      _slideController.forward();
+    }
+    if (_isPaused) {
+      _slideController.stop();
+    }
+  }
+
   void _onSlideStatus(AnimationStatus status) {
     if (status != AnimationStatus.completed) return;
-    _accumulatedGlobalSeconds += _config.secondsPerSlide;
+    _accumulatedGlobalSeconds += _currentSlideDurationSec;
     setState(() {
-      _currentSlide = (_currentSlide + 1) % WrappedStoryData.slideCount;
+      _currentSlide = (_currentSlide + 1) % _activeData.slideCount;
     });
-    _slideController.forward(from: 0.0);
+    _syncControllerDurationAndStart(restart: true);
   }
 
   Future<void> _startAudioTrack() async {
@@ -99,13 +134,13 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
           await File(_config.customAudioPath!).exists()) {
         await player.play(DeviceFileSource(_config.customAudioPath!));
       } else {
-        // Sintetiza um loop limpo de 16 segundos (múltiplo exato de compassos) para preview instantâneo
-        final loopSeconds = _config.audioPreset == WrappedAudioPreset.lofiChill
-            ? (60.0 / 88.0) * 16.0
-            : (60.0 / 116.0) * 16.0;
+        // Gera ciclo musical longo e contínuo (64 tempos, sem cortes/fade-out nas emendas!)
+        final loopSeconds =
+            WrappedAudioSynth.seamlessLoopDurationSeconds(_config.audioPreset);
         final wavBytes = await WrappedAudioSynth.generateWavAsync(
           preset: _config.audioPreset,
           durationSeconds: loopSeconds,
+          seamlessLoop: true,
         );
         if (!mounted) return;
         await player.play(BytesSource(wavBytes));
@@ -120,29 +155,23 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
   }
 
   void _goNext() {
-    _accumulatedGlobalSeconds += _slideController.value * _config.secondsPerSlide;
+    _accumulatedGlobalSeconds += _slideController.value * _currentSlideDurationSec;
     setState(() {
-      _currentSlide = (_currentSlide + 1) % WrappedStoryData.slideCount;
+      _currentSlide = (_currentSlide + 1) % _activeData.slideCount;
     });
-    _slideController.forward(from: 0.0);
-    if (_isPaused) {
-      _slideController.stop();
-    }
+    _syncControllerDurationAndStart(restart: true);
   }
 
   void _goPrevious() {
     setState(() {
       if (_slideController.value > 0.25) {
-        // Reinicia o slide atual se já passou de 25%
+        // Reinicia o story atual
       } else {
-        _currentSlide = (_currentSlide - 1 + WrappedStoryData.slideCount) %
-            WrappedStoryData.slideCount;
+        _currentSlide = (_currentSlide - 1 + _activeData.slideCount) %
+            _activeData.slideCount;
       }
     });
-    _slideController.forward(from: 0.0);
-    if (_isPaused) {
-      _slideController.stop();
-    }
+    _syncControllerDurationAndStart(restart: true);
   }
 
   void _togglePause() {
@@ -166,19 +195,8 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
   void _updateConfig(WrappedExportConfig next) {
     final audioChanged = next.audioPreset != _config.audioPreset ||
         next.customAudioPath != _config.customAudioPath;
-    final durationChanged = next.secondsPerSlide != _config.secondsPerSlide;
 
     setState(() => _config = next);
-
-    if (durationChanged) {
-      final currentVal = _slideController.value;
-      _slideController.duration = Duration(
-        milliseconds: (next.secondsPerSlide * 1000).round(),
-      );
-      if (!_isPaused) {
-        _slideController.forward(from: currentVal);
-      }
-    }
 
     if (audioChanged && widget.enableAudio) {
       _startAudioTrack();
@@ -197,6 +215,145 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     _updateConfig(_config.copyWith(visualTheme: nextTheme));
   }
 
+  Future<void> _openIgnoreUsersDialog() async {
+    final chat = widget.sourceChat;
+    if (chat == null) return;
+
+    final wasPaused = _isPaused;
+    if (!wasPaused) _togglePause();
+
+    final allParticipants = chat.participants.toList()..sort();
+    final current = Set<String>.from(_activeFilter.ignoredParticipants);
+    var search = '';
+
+    bool looksLikeBot(String name) {
+      final lower = name.toLowerCase();
+      return lower.contains('meta ai') ||
+          lower.endsWith(' bot') ||
+          lower == 'bot' ||
+          lower.contains('assistente');
+    }
+
+    final result = await showDialog<Set<String>>(
+      context: context,
+      builder: (dialogCtx) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final filtered = search.isEmpty
+                ? allParticipants
+                : allParticipants
+                    .where((p) => p.toLowerCase().contains(search.toLowerCase()))
+                    .toList();
+
+            return AlertDialog(
+              title: const Text('Ignorar usuários no Wrapped'),
+              content: SizedBox(
+                width: 400,
+                height: 400,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Remova bots (como Meta AI) ou participantes indesejados dos stories e rankings.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search),
+                        hintText: 'Buscar usuário (ex: Meta AI)...',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      onChanged: (v) => setDialogState(() => search = v),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => setDialogState(() {
+                            for (final p in allParticipants) {
+                              if (looksLikeBot(p)) current.add(p);
+                            }
+                          }),
+                          child: const Text('Marcar bots (Meta AI)'),
+                        ),
+                        TextButton(
+                          onPressed: () => setDialogState(() => current.clear()),
+                          child: const Text('Limpar'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 1),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: filtered.length,
+                        itemBuilder: (_, idx) {
+                          final name = filtered[idx];
+                          return CheckboxListTile(
+                            dense: true,
+                            value: current.contains(name),
+                            title: Text(name, overflow: TextOverflow.ellipsis),
+                            subtitle: looksLikeBot(name)
+                                ? const Text('Possível bot')
+                                : null,
+                            onChanged: (checked) {
+                              setDialogState(() {
+                                if (checked == true) {
+                                  current.add(name);
+                                } else {
+                                  current.remove(name);
+                                }
+                              });
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dialogCtx).pop(current),
+                  child: const Text('Aplicar'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (result != null && mounted) {
+      final newFilter = _activeFilter.copyWith(ignoredParticipants: result);
+      final newStats = await ChatStatisticsEngine.computeStatistics(
+        chat.messages,
+        filter: newFilter,
+      );
+      if (newStats.totalMessages > 0 && mounted) {
+        setState(() {
+          _activeFilter = newFilter;
+          _activeData = WrappedStoryData.fromStatistics(chat, newStats);
+          if (_currentSlide >= _activeData.slideCount) {
+            _currentSlide = 0;
+          }
+        });
+        widget.onFilterUpdated?.call(newFilter);
+        _syncControllerDurationAndStart(restart: true);
+      }
+    }
+
+    if (!wasPaused && mounted && _isPaused) {
+      _togglePause();
+    }
+  }
+
   Future<void> _handleExportPng() async {
     if (_isExportingPng) return;
     setState(() => _isExportingPng = true);
@@ -210,7 +367,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
       if (savedPath != null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Slide ${_currentSlide + 1} salvo em PNG: $savedPath'),
+            content: Text('Story ${_currentSlide + 1} salvo em PNG: $savedPath'),
           ),
         );
       }
@@ -235,9 +392,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
         var localConfig = _config;
         return StatefulBuilder(
           builder: (context, setDialogState) {
-            final totalSec = localConfig
-                .totalDurationSeconds(WrappedStoryData.slideCount)
-                .toStringAsFixed(1);
+            final totalSec = _activeData.totalDurationSeconds.round();
 
             return AlertDialog(
               title: const Row(
@@ -260,7 +415,8 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '${WrappedStoryData.slideCount} stories × ${localConfig.secondsPerSlide.toStringAsFixed(0)}s = ${totalSec}s • 1080×1920 @ 30fps (H.264)',
+                        '${_activeData.slideCount} stories (10s padrão; 5s/revelação nas duplas) = '
+                        '${totalSec}s • 1080×1920 @ 30fps (H.264)',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 18),
@@ -281,9 +437,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                                 decoration: BoxDecoration(
                                   color: theme.previewColor,
                                   shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: Colors.black26,
-                                  ),
+                                  border: Border.all(color: Colors.black26),
                                 ),
                               ),
                               label: Text(theme.label),
@@ -327,7 +481,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                       ),
                       const SizedBox(height: 18),
                       Text(
-                        'Trilha Sonora (100% Offline)',
+                        'Trilha Sonora Contínua (100% Offline)',
                         style: Theme.of(context).textTheme.titleSmall,
                       ),
                       const SizedBox(height: 8),
@@ -411,10 +565,14 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
 
   Future<void> _runMp4Export() async {
     var cancelled = false;
+    final totalFrames = _activeData.slides.fold<int>(
+      0,
+      (sum, s) => sum + (s.durationSeconds * _config.fps).round(),
+    );
     final progressNotifier = ValueNotifier<WrappedExportProgress>(
       WrappedExportProgress(
         currentFrame: 0,
-        totalFrames: _config.totalFrames(WrappedStoryData.slideCount),
+        totalFrames: totalFrames,
         stageLabel: 'Preparando exportação offline...',
       ),
     );
@@ -459,7 +617,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
     String? errorMsg;
     try {
       savedPath = await WrappedExporter.exportMp4(
-        data: widget.data,
+        data: _activeData,
         config: _config,
         onProgress: (p) => progressNotifier.value = p,
         isCancelled: () => cancelled,
@@ -507,7 +665,6 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
       body: SafeArea(
         child: Column(
           children: [
-            // Barra superior fora do canvas 9:16
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               child: Row(
@@ -532,7 +689,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          'Slide ${_currentSlide + 1} de ${WrappedStoryData.slideCount} • '
+                          'Story ${_currentSlide + 1} de ${_activeData.slideCount} • '
                           '${_config.visualTheme.label}'
                           '${_config.anonymizeMode.isAnonymized ? ' • Privado' : ''}',
                           style: TextStyle(
@@ -543,6 +700,22 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                       ],
                     ),
                   ),
+                  if (widget.sourceChat != null)
+                    IconButton(
+                      tooltip: 'Ignorar usuários / bots',
+                      onPressed: _openIgnoreUsersDialog,
+                      icon: Badge(
+                        isLabelVisible:
+                            _activeFilter.ignoredParticipants.isNotEmpty,
+                        label: Text(
+                          '${_activeFilter.ignoredParticipants.length}',
+                        ),
+                        child: const Icon(
+                          Icons.person_off_outlined,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
                   IconButton(
                     tooltip: 'Trocar tema visual (${_config.visualTheme.label})',
                     onPressed: _cycleTheme,
@@ -582,7 +755,6 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
               ),
             ),
 
-            // Viewport central 9:16 com gestos estilo Stories (toque esquerda/direita + segurar para pausar)
             Expanded(
               child: Center(
                 child: Padding(
@@ -599,7 +771,7 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                             builder: (context, _) {
                               final t = _slideController.value;
                               final globalSec = _accumulatedGlobalSeconds +
-                                  t * _config.secondsPerSlide;
+                                  t * _currentSlideDurationSec;
                               return CustomPaint(
                                 painter: _WrappedStoryPainter(
                                   data: _displayData,
@@ -612,7 +784,6 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                               );
                             },
                           ),
-                          // Zonas de toque esquerda / direita e segurar para pausar
                           Row(
                             children: [
                               Expanded(
@@ -651,7 +822,6 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
               ),
             ),
 
-            // Barra inferior de ações (Anterior / Próximo / Exportar PNG / Exportar MP4 & Trilha)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
               child: Wrap(

@@ -101,6 +101,10 @@ class ChatStatisticsEngine {
         continue;
       }
 
+      if (filter.ignoredParticipants.contains(msg.sender)) {
+        continue;
+      }
+
       if (filter.selectedParticipants.isNotEmpty &&
           !filter.selectedParticipants.contains(msg.sender)) {
         continue;
@@ -145,7 +149,10 @@ class ChatStatisticsEngine {
     var totalWords = 0;
     var totalChars = 0;
     var longestLen = 0;
+    var longestWordCount = 0;
     String? longestSender;
+    String? longestText;
+    DateTime? longestTimestamp;
 
     var b1To20 = 0;
     var b21To50 = 0;
@@ -292,7 +299,10 @@ class ChatStatisticsEngine {
 
         if (charLen > longestLen) {
           longestLen = charLen;
+          longestWordCount = wordLen;
           longestSender = sender;
+          longestText = msg.content;
+          longestTimestamp = msg.timestamp;
         }
 
         if (charLen <= 20) {
@@ -489,6 +499,32 @@ class ChatStatisticsEngine {
       return scored.take(5).toList(growable: false);
     }
 
+    List<CountEntry> computeTop5UniqueWords(_ParticipantAccumulator acc) {
+      if (acc.validWordCounts.isEmpty) return const [];
+      final uniqueCandidates = <CountEntry>[];
+
+      // Palavras que este usuário usou e praticamente ninguém mais usou (>= 85% do total do grupo)
+      final hasRepeated = acc.validWordCounts.values.any((c) => c >= 2);
+      final minCount = hasRepeated ? 2 : 1;
+
+      acc.validWordCounts.forEach((word, count) {
+        if (count < minCount) return;
+        final totalGroupCount = wordCounts[word] ?? count;
+        final othersCount = totalGroupCount - count;
+        final dominance = totalGroupCount == 0 ? 1.0 : count / totalGroupCount;
+        // Exclusiva (ninguém mais usou) ou quase exclusiva (>= 85% e no máx 2 usos pelos demais)
+        if (othersCount == 0 || (dominance >= 0.85 && othersCount <= 2)) {
+          uniqueCandidates.add(CountEntry(label: word, count: count));
+        }
+      });
+
+      uniqueCandidates.sort((a, b) {
+        final cmp = b.count.compareTo(a.count);
+        return cmp != 0 ? cmp : a.label.compareTo(b.label);
+      });
+      return uniqueCandidates.take(5).toList(growable: false);
+    }
+
     // 1a: Duplas inseparáveis ordenadas
     final topInteractionPairs = pairAcc.values
         .map(
@@ -507,6 +543,7 @@ class ChatStatisticsEngine {
     final participants = participantAcc.values.map((acc) {
       final measuredCount = acc.charLengths.length;
       final sigWords = computeTop5SignatureWords(acc);
+      final uniqueWords = computeTop5UniqueWords(acc);
       final topPhrases = _computeTop5Phrases(acc, sigWords);
       return ParticipantStats(
         name: acc.name,
@@ -522,6 +559,7 @@ class ChatStatisticsEngine {
         maxMonologueLength: acc.maxMonologueLength,
         monologueCount: acc.monologueCount,
         signatureWords: sigWords,
+        uniqueWords: uniqueWords,
         topPhrases: topPhrases,
         totalWords: acc.totalWords,
         totalCharacters: acc.totalCharacters,
@@ -531,6 +569,7 @@ class ChatStatisticsEngine {
         maxCharacters: acc.maxCharacters,
         activeDays: acc.activeDays.length,
         conversationStarters: acc.conversationStarters,
+        replyCount: acc.replyCount,
         avgReplyTimeMinutes:
             acc.replyCount == 0 ? null : acc.replyTimeSumMinutes / acc.replyCount,
         firstMessageAt: acc.firstMessageAt,
@@ -564,7 +603,10 @@ class ChatStatisticsEngine {
       avgWordsPerMessage: measuredTotal == 0 ? 0 : totalWords / measuredTotal,
       medianCharactersPerMessage: _median(allCharLengths),
       longestMessageLength: longestLen,
+      longestMessageWordCount: longestWordCount,
       longestMessageSender: longestSender,
+      longestMessageText: longestText,
+      longestMessageTimestamp: longestTimestamp,
       firstMessageAt: firstAt,
       lastMessageAt: lastAt,
       totalSpanDays: totalSpanDays,
@@ -790,7 +832,10 @@ class ChatStatisticsEngine {
       avgWordsPerMessage: 0,
       medianCharactersPerMessage: 0,
       longestMessageLength: 0,
+      longestMessageWordCount: 0,
       longestMessageSender: null,
+      longestMessageText: null,
+      longestMessageTimestamp: null,
       firstMessageAt: null,
       lastMessageAt: null,
       totalSpanDays: 0,

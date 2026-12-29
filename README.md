@@ -16,8 +16,9 @@ A única funcionalidade que utiliza internet é a verificação opcional de nova
   - **Duplas Inseparáveis** (pares que mais trocam respostas), **Risômetro** (ranking de risadas e dia mais engraçado), **Detector de Monólogos & Vácuo**, **Top 5 falas mais frequentes por usuário** e **Top 5 palavras-assinatura (TF-IDF)** por pessoa.
   - Tabela detalhada completa por participante.
 - **WhatsApp Wrapped (Modo Stories + Exportação PNG e MP4 offline)**:
-  - Experiência interativa 9:16 com **9 stories** (10 segundos por story), motion design com ícones vetoriais, **5 temas visuais** (*Neon Pulse*, *Vaporwave*, *WhatsApp Clássico*, *Minimalista Claro*, *Cyberpunk*) e **anonimização em 1 clique** (*Nomes reais*, *Anônimo* ou *Iniciais*).
-  - **Trilha sonora 100% offline** sintetizada em Dart puro (*Neon Pulse* 116 BPM e *Lo-Fi Chill* 88 BPM) ou áudio local (`.mp3`/`.wav`/`.m4a`).
+  - Experiência interativa 9:16 com **1 ideia por story** (duração padrão de 10 segundos por story, e 5 segundos por revelação no Top 5 Duplas Inseparáveis): Abertura, Grandes Números, Top Participantes, Linha do Tempo, **Mapa de Calor**, Hábitos, **Maior Mensagem (com quebra de linha)**, Prêmios, **Ranking de Tempo Médio de Resposta (até 10 pessoas)**, **Top 5 Duplas Inseparáveis (revelação do 5º ao 1º)**, **Ranking de Risômetros**, **Ranking de Monólogos**, **Vocabulário Único (até 5 termos exclusivos por usuário)**, **Top 5 Falas Mais Frequentes para TODOS os usuários (paginado)** e Encerramento.
+  - Motion design com ícones vetoriais reais, **5 temas visuais** (*Neon Pulse*, *Vaporwave*, *WhatsApp Clássico*, *Minimalista Claro*, *Cyberpunk*), **anonimização em 1 clique** (*Nomes reais*, *Anônimo* ou *Iniciais*) e botão para **ignorar usuários/bots** (como `Meta AI`).
+  - **Trilha sonora contínua 100% offline** sintetizada em Dart puro (*Neon Pulse* 116 BPM e *Lo-Fi Chill* 88 BPM) com loop contínuo sem cortes ou áudio local (`.mp3`/`.wav`/`.m4a`).
   - Exportação de **cards PNG (1080×1920)** e **vídeo MP4 com áudio** (FFmpeg no Desktop e `MediaCodec` nativo no Android).
 - **Biblioteca Local Offline**: cada conversa importada é salva localmente em formato compactado (`gzip`) para reabrir em 1 clique sem precisar reimportar o arquivo.
 - **Padrões Temporais**:
@@ -27,7 +28,7 @@ A única funcionalidade que utiliza internet é a verificação opcional de nova
   - Histograma de distribuição de tamanho das mensagens.
   - Ranking de palavras mais frequentes (removendo *stopwords* PT/EN).
   - Emojis mais usados, domínios/links mais compartilhados e tipos de mídia.
-- **Filtros dinâmicos**: filtre todas as estatísticas por intervalo de datas, conjunto específico de participantes e inclusão/exclusão de mídias no tamanho médio.
+- **Filtros dinâmicos**: filtre todas as estatísticas por intervalo de datas, conjunto específico de participantes, **lista de usuários ignorados (ex.: bots como Meta AI)** e inclusão/exclusão de mídias no tamanho médio.
 
 ## Sobre o Formato de Exportação do WhatsApp
 
@@ -40,11 +41,11 @@ O WhatsApp **não publica uma especificação oficial formal** do formato `.txt`
   - Relógio 24h e 12h (`AM`/`PM`, `a. m.`/`p. m.`).
   - Mensagens multilinha, avisos de sistema (sem remetente), mensagens editadas (`<This message was edited>` / `<Mensagem editada>`), mensagens apagadas e mídias ocultas/anexadas.
 
-## Verificação de Atualizações (GitHub Releases)
+## Verificação e Atualização Automática (GitHub Releases)
 
-Por padrão, o aplicativo consulta as releases de `joaopedrov0/stats-whatsapp` (`AppConfig.defaultGithubRepo` em `lib/core/config/app_config.dart`). Também é possível apontar para outro repositório diretamente em **Configurações → Repositório GitHub**.
+Por padrão, o aplicativo consulta automaticamente as releases de `joaopedrov0/stats-whatsapp` (`AppConfig.defaultGithubRepo` em `lib/core/config/app_config.dart`) ao abrir o app. Quando encontra uma nova versão, exibe um aviso e — **somente após confirmação do usuário** — baixa e inicia a instalação automaticamente (instalador nativo de APK no Android via `FileProvider` e auto-atualização do pacote no Windows). Também é possível apontar para outro repositório diretamente em **Configurações → Repositório GitHub**.
 
-O serviço consulta exclusivamente `https://api.github.com/repos/{owner}/{repo}/releases/latest` e compara a tag semântica (`v0.x.y`) com a versão instalada.
+O serviço consulta exclusivamente `https://api.github.com/repos/{owner}/{repo}/releases/latest` e compara a tag semântica (`v0.x.y`) com a versão instalada. Os APKs de release do GitHub Actions são assinados com chave persistente para permitir atualização direta por cima da versão anterior (a partir da `v0.3.0`).
 
 ## Como Executar e Testar
 

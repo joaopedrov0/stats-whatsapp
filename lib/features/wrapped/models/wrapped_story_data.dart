@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -5,6 +7,38 @@ import '../../../core/theme/app_theme.dart';
 import '../../analytics/models/chat_statistics.dart';
 import '../../parser/models/parsed_chat.dart';
 import 'wrapped_config.dart';
+
+enum WrappedSlideKind {
+  intro,
+  bigNumbers,
+  topParticipants,
+  timeline,
+  heatmap,
+  habits,
+  longestMessage,
+  awards,
+  replyTimeRanking,
+  topPairsReveal,
+  laughRanking,
+  monologueRanking,
+  uniqueVocabulary,
+  topPhrasesPerUser,
+  vocabAndSummary,
+}
+
+class WrappedSlideSpec {
+  const WrappedSlideSpec({
+    required this.kind,
+    required this.durationSeconds,
+    this.pageIndex = 0,
+    this.totalPages = 1,
+  });
+
+  final WrappedSlideKind kind;
+  final double durationSeconds;
+  final int pageIndex;
+  final int totalPages;
+}
 
 class WrappedParticipantEntry {
   const WrappedParticipantEntry({
@@ -64,44 +98,93 @@ class WrappedTimelinePoint {
   final int count;
 }
 
-class WrappedCatchphrase {
-  const WrappedCatchphrase({
-    required this.participant,
-    required this.word,
-    required this.count,
+class WrappedReplyEntry {
+  const WrappedReplyEntry({
+    required this.name,
+    required this.avgMinutes,
+    required this.replyCount,
+    required this.color,
   });
 
-  final String participant;
-  final String word;
-  final int count;
+  final String name;
+  final double avgMinutes;
+  final int replyCount;
+  final Color color;
 
-  WrappedCatchphrase copyWith({String? participant}) => WrappedCatchphrase(
-        participant: participant ?? this.participant,
-        word: word,
-        count: count,
+  WrappedReplyEntry copyWith({String? name}) => WrappedReplyEntry(
+        name: name ?? this.name,
+        avgMinutes: avgMinutes,
+        replyCount: replyCount,
+        color: color,
       );
 }
 
-class WrappedUserTopPhrases {
-  const WrappedUserTopPhrases({
+class WrappedPairEntry {
+  const WrappedPairEntry({
+    required this.userA,
+    required this.userB,
+    required this.interactions,
+    required this.aToB,
+    required this.bToA,
+  });
+
+  final String userA;
+  final String userB;
+  final int interactions;
+  final int aToB;
+  final int bToA;
+
+  WrappedPairEntry copyWith({String? userA, String? userB}) => WrappedPairEntry(
+        userA: userA ?? this.userA,
+        userB: userB ?? this.userB,
+        interactions: interactions,
+        aToB: aToB,
+        bToA: bToA,
+      );
+}
+
+class WrappedRankEntry {
+  const WrappedRankEntry({
+    required this.name,
+    required this.value,
+    required this.secondaryValue,
+    required this.color,
+  });
+
+  final String name;
+  final int value;
+  final int secondaryValue;
+  final Color color;
+
+  WrappedRankEntry copyWith({String? name}) => WrappedRankEntry(
+        name: name ?? this.name,
+        value: value,
+        secondaryValue: secondaryValue,
+        color: color,
+      );
+}
+
+class WrappedUserWordsBlock {
+  const WrappedUserWordsBlock({
     required this.participant,
     required this.color,
-    required this.phrases,
+    required this.items,
   });
 
   final String participant;
   final Color color;
-  final List<CountEntry> phrases;
+  final List<CountEntry> items;
 
-  WrappedUserTopPhrases copyWith({String? participant}) => WrappedUserTopPhrases(
+  WrappedUserWordsBlock copyWith({String? participant}) => WrappedUserWordsBlock(
         participant: participant ?? this.participant,
         color: color,
-        phrases: phrases,
+        items: items,
       );
 }
 
 class WrappedStoryData {
   const WrappedStoryData({
+    required this.slides,
     required this.groupName,
     required this.periodLabel,
     required this.yearLabel,
@@ -122,29 +205,36 @@ class WrappedStoryData {
     required this.groupChronotypeIcon,
     required this.groupChronotypeSubtitle,
     required this.hourlyActivity,
+    required this.weekdayHourHeatmap,
+    required this.heatmapMaxValue,
     required this.timelinePoints,
     required this.peakTimelineIndex,
+    required this.longestMessageText,
+    required this.longestMessageSender,
+    required this.longestMessageLength,
+    required this.longestMessageWords,
+    required this.longestMessageDateLabel,
     required this.topParticipants,
     required this.awards,
-    required this.topEmojis,
-    required this.topWords,
-    required this.mediaCount,
-    required this.editedCount,
+    required this.replyRanking,
+    required this.topPairs,
     required this.totalLaughs,
-    required this.topLaugherName,
-    required this.topLaugherCount,
     required this.mostLaughsDayLabel,
     required this.mostLaughsDayCount,
-    required this.topPairUserA,
-    required this.topPairUserB,
-    required this.topPairInteractions,
-    required this.monologueKingName,
-    required this.monologueKingBurst,
-    required this.topCatchphrases,
-    required this.topUserPhrases,
+    required this.laughRanking,
+    required this.monologueRanking,
+    required this.uniqueVocabUsers,
+    required this.allUsersTopPhrases,
+    required this.topEmojis,
+    required this.topWords,
   });
 
-  static const int slideCount = 9;
+  static const int usersPerPaginatedSlide = 3;
+
+  final List<WrappedSlideSpec> slides;
+  int get slideCount => slides.length;
+  double get totalDurationSeconds =>
+      slides.fold<double>(0.0, (sum, s) => sum + s.durationSeconds);
 
   final String groupName;
   final String periodLabel;
@@ -166,28 +256,37 @@ class WrappedStoryData {
   final IconData groupChronotypeIcon;
   final String groupChronotypeSubtitle;
   final List<int> hourlyActivity;
+  final List<List<int>> weekdayHourHeatmap;
+  final int heatmapMaxValue;
   final List<WrappedTimelinePoint> timelinePoints;
   final int peakTimelineIndex;
+
+  // Maior mensagem
+  final String? longestMessageText;
+  final String? longestMessageSender;
+  final int longestMessageLength;
+  final int longestMessageWords;
+  final String? longestMessageDateLabel;
+
   final List<WrappedParticipantEntry> topParticipants;
   final List<WrappedAward> awards;
-  final List<CountEntry> topEmojis;
-  final List<CountEntry> topWords;
-  final int mediaCount;
-  final int editedCount;
+  final List<WrappedReplyEntry> replyRanking;
+  final List<WrappedPairEntry> topPairs;
 
-  // Química, humor, monólogos, bordões e Top 5 falas por usuário
   final int totalLaughs;
-  final String? topLaugherName;
-  final int topLaugherCount;
   final String? mostLaughsDayLabel;
   final int mostLaughsDayCount;
-  final String? topPairUserA;
-  final String? topPairUserB;
-  final int topPairInteractions;
-  final String? monologueKingName;
-  final int monologueKingBurst;
-  final List<WrappedCatchphrase> topCatchphrases;
-  final List<WrappedUserTopPhrases> topUserPhrases;
+  final List<WrappedRankEntry> laughRanking;
+  final List<WrappedRankEntry> monologueRanking;
+
+  /// Vocabulário único (até 5 palavras exclusivas/quase exclusivas) de cada usuário.
+  final List<WrappedUserWordsBlock> uniqueVocabUsers;
+
+  /// Top 5 falas mais frequentes de TODOS os usuários (paginado em stories de 3 usuários).
+  final List<WrappedUserWordsBlock> allUsersTopPhrases;
+
+  final List<CountEntry> topEmojis;
+  final List<CountEntry> topWords;
 
   static const _weekdayNames = [
     'Segunda-feira',
@@ -199,7 +298,7 @@ class WrappedStoryData {
     'Domingo',
   ];
 
-  /// 2b: Gera uma cópia com todos os nomes anonimizados consistentemente em 1 clique.
+  /// Gera cópia com todos os nomes anonimizados consistentemente em 1 clique.
   WrappedStoryData anonymized(WrappedAnonymizeMode mode) {
     if (mode == WrappedAnonymizeMode.none) return this;
 
@@ -220,6 +319,7 @@ class WrappedStoryData {
     }
 
     return WrappedStoryData(
+      slides: slides,
       groupName: mode == WrappedAnonymizeMode.numbered
           ? 'Meu Grupo'
           : _toInitials(groupName, 0, fallback: 'Grupo'),
@@ -242,37 +342,48 @@ class WrappedStoryData {
       groupChronotypeIcon: groupChronotypeIcon,
       groupChronotypeSubtitle: groupChronotypeSubtitle,
       hourlyActivity: hourlyActivity,
+      weekdayHourHeatmap: weekdayHourHeatmap,
+      heatmapMaxValue: heatmapMaxValue,
       timelinePoints: timelinePoints,
       peakTimelineIndex: peakTimelineIndex,
+      longestMessageText: longestMessageText,
+      longestMessageSender:
+          longestMessageSender != null ? mapName(longestMessageSender!) : null,
+      longestMessageLength: longestMessageLength,
+      longestMessageWords: longestMessageWords,
+      longestMessageDateLabel: longestMessageDateLabel,
       topParticipants: [
         for (final p in topParticipants) p.copyWith(name: mapName(p.name)),
       ],
       awards: [
         for (final a in awards) a.copyWith(winner: mapName(a.winner)),
       ],
-      topEmojis: topEmojis,
-      topWords: topWords,
-      mediaCount: mediaCount,
-      editedCount: editedCount,
+      replyRanking: [
+        for (final r in replyRanking) r.copyWith(name: mapName(r.name)),
+      ],
+      topPairs: [
+        for (final p in topPairs)
+          p.copyWith(userA: mapName(p.userA), userB: mapName(p.userB)),
+      ],
       totalLaughs: totalLaughs,
-      topLaugherName: topLaugherName != null ? mapName(topLaugherName!) : null,
-      topLaugherCount: topLaugherCount,
       mostLaughsDayLabel: mostLaughsDayLabel,
       mostLaughsDayCount: mostLaughsDayCount,
-      topPairUserA: topPairUserA != null ? mapName(topPairUserA!) : null,
-      topPairUserB: topPairUserB != null ? mapName(topPairUserB!) : null,
-      topPairInteractions: topPairInteractions,
-      monologueKingName:
-          monologueKingName != null ? mapName(monologueKingName!) : null,
-      monologueKingBurst: monologueKingBurst,
-      topCatchphrases: [
-        for (final c in topCatchphrases)
-          c.copyWith(participant: mapName(c.participant)),
+      laughRanking: [
+        for (final l in laughRanking) l.copyWith(name: mapName(l.name)),
       ],
-      topUserPhrases: [
-        for (final u in topUserPhrases)
+      monologueRanking: [
+        for (final m in monologueRanking) m.copyWith(name: mapName(m.name)),
+      ],
+      uniqueVocabUsers: [
+        for (final u in uniqueVocabUsers)
           u.copyWith(participant: mapName(u.participant)),
       ],
+      allUsersTopPhrases: [
+        for (final u in allUsersTopPhrases)
+          u.copyWith(participant: mapName(u.participant)),
+      ],
+      topEmojis: topEmojis,
+      topWords: topWords,
     );
   }
 
@@ -313,6 +424,12 @@ class WrappedStoryData {
             : '${firstAt.year}–${lastAt.year}')
         : '${DateTime.now().year}';
 
+    final participantColorMap = <String, Color>{};
+    for (var i = 0; i < stats.participants.length; i++) {
+      participantColorMap[stats.participants[i].name] =
+          AppTheme.participantColor(i);
+    }
+
     final topParticipants = <WrappedParticipantEntry>[
       for (var i = 0; i < stats.participants.length && i < 5; i++)
         WrappedParticipantEntry(
@@ -344,58 +461,165 @@ class WrappedStoryData {
     final chronotype = _computeChronotype(stats.messagesByHour);
     final awards = _computeAwards(stats);
 
-    String? topLaugherName;
-    var topLaugherCount = 0;
-    for (final p in stats.participants) {
-      if (p.laughCount > topLaugherCount) {
-        topLaugherCount = p.laughCount;
-        topLaugherName = p.name;
-      }
-    }
+    // Ranking de tempo médio de resposta (até 10 usuários na tela, do mais rápido ao mais lento)
+    final replyCandidates = stats.participants
+        .where((p) => p.avgReplyTimeMinutes != null)
+        .toList()
+      ..sort(
+        (a, b) => a.avgReplyTimeMinutes!.compareTo(b.avgReplyTimeMinutes!),
+      );
+    final replyRanking = replyCandidates
+        .take(10)
+        .map(
+          (p) => WrappedReplyEntry(
+            name: p.name,
+            avgMinutes: p.avgReplyTimeMinutes!,
+            replyCount: p.replyCount,
+            color: participantColorMap[p.name] ?? AppTheme.whatsappTeal,
+          ),
+        )
+        .toList(growable: false);
 
-    final topPair = stats.topInteractionPairs.isNotEmpty
-        ? stats.topInteractionPairs.first
-        : null;
+    // Top 5 duplas inseparáveis
+    final topPairs = stats.topInteractionPairs
+        .take(5)
+        .map(
+          (p) => WrappedPairEntry(
+            userA: p.userA,
+            userB: p.userB,
+            interactions: p.totalInteractions,
+            aToB: p.aToBCount,
+            bToA: p.bToACount,
+          ),
+        )
+        .toList(growable: false);
 
-    String? monologueKingName;
-    var monologueKingBurst = 0;
-    for (final p in stats.participants) {
-      if (p.maxMonologueLength > monologueKingBurst) {
-        monologueKingBurst = p.maxMonologueLength;
-        monologueKingName = p.name;
-      }
-    }
+    // Ranking de risômetros (até 7 participantes)
+    final laughSorted = stats.participants
+        .where((p) => p.laughCount > 0)
+        .toList()
+      ..sort((a, b) => b.laughCount.compareTo(a.laughCount));
+    final laughRanking = laughSorted
+        .take(7)
+        .map(
+          (p) => WrappedRankEntry(
+            name: p.name,
+            value: p.laughCount,
+            secondaryValue: p.messageCount,
+            color: participantColorMap[p.name] ?? const Color(0xFFF59E0B),
+          ),
+        )
+        .toList(growable: false);
 
-    final topCatchphrases = <WrappedCatchphrase>[];
-    for (final p in stats.participants) {
-      if (p.signatureWords.isNotEmpty) {
-        topCatchphrases.add(
-          WrappedCatchphrase(
+    // Ranking de monólogos (até 7 participantes)
+    final monoSorted = stats.participants
+        .where((p) => p.maxMonologueLength >= 2)
+        .toList()
+      ..sort((a, b) {
+        final cmp = b.maxMonologueLength.compareTo(a.maxMonologueLength);
+        return cmp != 0 ? cmp : b.monologueCount.compareTo(a.monologueCount);
+      });
+    final monologueRanking = monoSorted
+        .take(7)
+        .map(
+          (p) => WrappedRankEntry(
+            name: p.name,
+            value: p.maxMonologueLength,
+            secondaryValue: p.monologueCount,
+            color: participantColorMap[p.name] ?? const Color(0xFFA855F7),
+          ),
+        )
+        .toList(growable: false);
+
+    // Vocabulário único (até 5 termos exclusivos por usuário)
+    final uniqueVocabUsers = <WrappedUserWordsBlock>[
+      for (final p in stats.participants)
+        if (p.uniqueWords.isNotEmpty)
+          WrappedUserWordsBlock(
             participant: p.name,
-            word: p.signatureWords.first.word,
-            count: p.signatureWords.first.count,
+            color: participantColorMap[p.name] ?? AppTheme.whatsappTeal,
+            items: p.uniqueWords.take(5).toList(growable: false),
+          ),
+    ];
+
+    // Top 5 falas mais frequentes para TODOS os usuários!
+    final allUsersTopPhrases = <WrappedUserWordsBlock>[
+      for (final p in stats.participants)
+        if (p.topPhrases.isNotEmpty)
+          WrappedUserWordsBlock(
+            participant: p.name,
+            color: participantColorMap[p.name] ?? AppTheme.whatsappTeal,
+            items: p.topPhrases.take(5).toList(growable: false),
+          ),
+    ];
+
+    // Monta a lista dinâmica de stories (1 ideia por story, 10s padrão, 5s/revelação nas duplas!)
+    const defaultSec = WrappedExportConfig.fixedSecondsPerSlide; // 10.0s
+    final slides = <WrappedSlideSpec>[
+      const WrappedSlideSpec(kind: WrappedSlideKind.intro, durationSeconds: defaultSec),
+      const WrappedSlideSpec(kind: WrappedSlideKind.bigNumbers, durationSeconds: defaultSec),
+      const WrappedSlideSpec(kind: WrappedSlideKind.topParticipants, durationSeconds: defaultSec),
+      const WrappedSlideSpec(kind: WrappedSlideKind.timeline, durationSeconds: defaultSec),
+      const WrappedSlideSpec(kind: WrappedSlideKind.heatmap, durationSeconds: defaultSec),
+      const WrappedSlideSpec(kind: WrappedSlideKind.habits, durationSeconds: defaultSec),
+      if (stats.longestMessageText != null && stats.longestMessageText!.isNotEmpty)
+        const WrappedSlideSpec(kind: WrappedSlideKind.longestMessage, durationSeconds: defaultSec),
+      if (awards.isNotEmpty)
+        const WrappedSlideSpec(kind: WrappedSlideKind.awards, durationSeconds: defaultSec),
+      if (replyRanking.isNotEmpty)
+        const WrappedSlideSpec(kind: WrappedSlideKind.replyTimeRanking, durationSeconds: defaultSec),
+      if (topPairs.isNotEmpty)
+        WrappedSlideSpec(
+          kind: WrappedSlideKind.topPairsReveal,
+          // 5 segundos por revelação (do 5º ao 1º lugar -> 25s quando há 5 duplas!)
+          durationSeconds: math.max(defaultSec, topPairs.length * 5.0),
+        ),
+      if (laughRanking.isNotEmpty)
+        const WrappedSlideSpec(kind: WrappedSlideKind.laughRanking, durationSeconds: defaultSec),
+      if (monologueRanking.isNotEmpty)
+        const WrappedSlideSpec(kind: WrappedSlideKind.monologueRanking, durationSeconds: defaultSec),
+    ];
+
+    // Vocabulário único paginado (3 usuários por story)
+    if (uniqueVocabUsers.isNotEmpty) {
+      final pages = (uniqueVocabUsers.length / usersPerPaginatedSlide).ceil();
+      for (var p = 0; p < pages; p++) {
+        slides.add(
+          WrappedSlideSpec(
+            kind: WrappedSlideKind.uniqueVocabulary,
+            durationSeconds: defaultSec,
+            pageIndex: p,
+            totalPages: pages,
           ),
         );
       }
-      if (topCatchphrases.length >= 3) break;
     }
 
-    // Top 5 falas mais frequentes dos top 3 participantes para o slide dedicado
-    final topUserPhrases = <WrappedUserTopPhrases>[];
-    for (var i = 0; i < stats.participants.length && topUserPhrases.length < 3; i++) {
-      final p = stats.participants[i];
-      if (p.topPhrases.isNotEmpty) {
-        topUserPhrases.add(
-          WrappedUserTopPhrases(
-            participant: p.name,
-            color: AppTheme.participantColor(i),
-            phrases: p.topPhrases.take(5).toList(growable: false),
+    // Top 5 falas mais frequentes para TODOS os usuários (3 usuários por story)
+    if (allUsersTopPhrases.isNotEmpty) {
+      final pages = (allUsersTopPhrases.length / usersPerPaginatedSlide).ceil();
+      for (var p = 0; p < pages; p++) {
+        slides.add(
+          WrappedSlideSpec(
+            kind: WrappedSlideKind.topPhrasesPerUser,
+            durationSeconds: defaultSec,
+            pageIndex: p,
+            totalPages: pages,
           ),
         );
       }
     }
+
+    // Slide final: Emojis reais, Palavras mais frequentes (sem #) e Cartão Resumo
+    slides.add(
+      const WrappedSlideSpec(
+        kind: WrappedSlideKind.vocabAndSummary,
+        durationSeconds: defaultSec,
+      ),
+    );
 
     return WrappedStoryData(
+      slides: slides,
       groupName: chat.chatName,
       periodLabel: periodLabel,
       yearLabel: yearLabel,
@@ -418,28 +642,32 @@ class WrappedStoryData {
       groupChronotypeIcon: chronotype.$2,
       groupChronotypeSubtitle: chronotype.$3,
       hourlyActivity: stats.messagesByHour,
+      weekdayHourHeatmap: stats.weekdayHourHeatmap,
+      heatmapMaxValue: stats.heatmapMaxValue,
       timelinePoints: timelinePoints,
       peakTimelineIndex: peakTimelineIdx,
+      longestMessageText: stats.longestMessageText,
+      longestMessageSender: stats.longestMessageSender,
+      longestMessageLength: stats.longestMessageLength,
+      longestMessageWords: stats.longestMessageWordCount,
+      longestMessageDateLabel: stats.longestMessageTimestamp != null
+          ? dateFmt.format(stats.longestMessageTimestamp!)
+          : null,
       topParticipants: topParticipants,
       awards: awards,
-      topEmojis: stats.topEmojis.take(5).toList(growable: false),
-      topWords: stats.topWords.take(8).toList(growable: false),
-      mediaCount: stats.mediaMessagesCount,
-      editedCount: stats.editedMessagesCount,
+      replyRanking: replyRanking,
+      topPairs: topPairs,
       totalLaughs: stats.totalLaughs,
-      topLaugherName: topLaugherName,
-      topLaugherCount: topLaugherCount,
       mostLaughsDayLabel: stats.mostLaughsDay != null
           ? dateFmt.format(stats.mostLaughsDay!)
           : null,
       mostLaughsDayCount: stats.mostLaughsDayCount,
-      topPairUserA: topPair?.userA,
-      topPairUserB: topPair?.userB,
-      topPairInteractions: topPair?.totalInteractions ?? 0,
-      monologueKingName: monologueKingName,
-      monologueKingBurst: monologueKingBurst,
-      topCatchphrases: topCatchphrases,
-      topUserPhrases: topUserPhrases,
+      laughRanking: laughRanking,
+      monologueRanking: monologueRanking,
+      uniqueVocabUsers: uniqueVocabUsers,
+      allUsersTopPhrases: allUsersTopPhrases,
+      topEmojis: stats.topEmojis.take(5).toList(growable: false),
+      topWords: stats.topWords.take(8).toList(growable: false),
     );
   }
 
@@ -546,13 +774,17 @@ class WrappedStoryData {
       );
     }
 
+    // Evita que um bot/usuário com apenas 1 resposta roube o título de "Relâmpago nas Respostas"
     final withReplies =
         participants.where((p) => p.avgReplyTimeMinutes != null).toList();
     if (withReplies.isNotEmpty) {
-      withReplies.sort(
+      final frequentRepliers =
+          withReplies.where((p) => p.replyCount >= 3).toList();
+      final eligible = frequentRepliers.isNotEmpty ? frequentRepliers : withReplies;
+      eligible.sort(
         (a, b) => a.avgReplyTimeMinutes!.compareTo(b.avgReplyTimeMinutes!),
       );
-      final fastest = withReplies.first;
+      final fastest = eligible.first;
       final mins = fastest.avgReplyTimeMinutes!;
       final formatted = mins < 1
           ? '${(mins * 60).round()} segundos'
@@ -562,7 +794,7 @@ class WrappedStoryData {
           icon: Icons.bolt_rounded,
           title: 'Relâmpago nas Respostas',
           winner: fastest.name,
-          detail: 'Responde em média em $formatted',
+          detail: 'Responde em média em $formatted (${fastest.replyCount} respostas)',
           accentColor: const Color(0xFF38BDF8),
         ),
       );

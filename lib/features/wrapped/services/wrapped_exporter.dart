@@ -52,9 +52,17 @@ class WrappedExporter {
     WrappedVisualTheme theme = WrappedVisualTheme.neonPulse,
     int width = 1080,
     int height = 1920,
-    double slideProgress = 0.74,
+    double? slideProgress,
     bool showStoryBars = false,
   }) async {
+    final safeIdx = data.slides.isEmpty
+        ? 0
+        : slideIndex.clamp(0, data.slides.length - 1);
+    final effectiveProgress = slideProgress ??
+        (data.slides.isNotEmpty &&
+                data.slides[safeIdx].kind == WrappedSlideKind.topPairsReveal
+            ? 0.92
+            : 0.78);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(
       recorder,
@@ -65,9 +73,9 @@ class WrappedExporter {
       canvas: canvas,
       size: Size(width.toDouble(), height.toDouble()),
       data: data,
-      slideIndex: slideIndex,
-      slideProgress: slideProgress,
-      globalSeconds: slideIndex * WrappedExportConfig.fixedSecondsPerSlide + 5.0,
+      slideIndex: safeIdx,
+      slideProgress: effectiveProgress,
+      globalSeconds: safeIdx * WrappedExportConfig.fixedSecondsPerSlide + 5.0,
       showStoryBars: showStoryBars,
       theme: theme,
     );
@@ -145,10 +153,10 @@ class WrappedExporter {
     final renderTargetPath = explicitOutputPath ??
         '${tempDir.path}${Platform.pathSeparator}wrapped_render_${DateTime.now().millisecondsSinceEpoch}.mp4';
 
-    final totalFrames = config.totalFrames(WrappedStoryData.slideCount);
-    final totalDurationSec = config.totalDurationSeconds(WrappedStoryData.slideCount);
+    final totalDurationSec = effectiveData.totalDurationSeconds;
+    final totalFrames = _computeTotalFrames(effectiveData, config.fps);
 
-    // 1. Prepara o arquivo de áudio (sintetizado offline ou arquivo local escolhido)
+    // 1. Prepara o arquivo de áudio contínuo para toda a duração do MP4
     String? audioPath;
     File? tempWavFile;
 
@@ -162,12 +170,13 @@ class WrappedExporter {
         WrappedExportProgress(
           currentFrame: 0,
           totalFrames: totalFrames,
-          stageLabel: 'Sintetizando trilha sonora offline...',
+          stageLabel: 'Sintetizando trilha sonora contínua offline...',
         ),
       );
       final wavBytes = await WrappedAudioSynth.generateWavAsync(
         preset: config.audioPreset,
         durationSeconds: totalDurationSec,
+        seamlessLoop: false,
       );
       tempWavFile = File(
         '${tempDir.path}${Platform.pathSeparator}wrapped_audio_${DateTime.now().millisecondsSinceEpoch}.wav',
@@ -267,8 +276,7 @@ class WrappedExporter {
 
     await File(outputPath).parent.create(recursive: true);
 
-    final totalFrames = config.totalFrames(WrappedStoryData.slideCount);
-    final framesPerSlide = config.framesPerSlide;
+    final totalFrames = _computeTotalFrames(data, config.fps);
     final bpm = config.audioPreset.bpm;
 
     final args = <String>[
@@ -315,62 +323,63 @@ class WrappedExporter {
     final stderrFuture = ffmpeg.stderr.transform(utf8.decoder).join();
 
     try {
-      for (var frame = 0; frame < totalFrames; frame++) {
-        if (isCancelled?.call() == true) {
-          ffmpeg.kill();
-          try {
-            await File(outputPath).delete();
-          } catch (_) {}
-          return null;
-        }
-
-        final slideIndex = (frame ~/ framesPerSlide).clamp(
-          0,
-          WrappedStoryData.slideCount - 1,
-        );
-        final localFrame = frame - slideIndex * framesPerSlide;
-        final slideProgress = localFrame / framesPerSlide;
-        final globalSec = frame / config.fps;
-
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(
-          recorder,
-          Rect.fromLTWH(0, 0, config.width.toDouble(), config.height.toDouble()),
-        );
-        WrappedCanvasRenderer.paint(
-          canvas: canvas,
-          size: Size(config.width.toDouble(), config.height.toDouble()),
-          data: data,
-          slideIndex: slideIndex,
-          slideProgress: slideProgress,
-          globalSeconds: globalSec,
-          bpm: bpm,
-          showStoryBars: true,
-          theme: config.visualTheme,
-        );
-
-        final picture = recorder.endRecording();
-        final image = await picture.toImage(config.width, config.height);
-        final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        image.dispose();
-        picture.dispose();
-
-        if (byteData != null) {
-          ffmpeg.stdin.add(byteData.buffer.asUint8List());
-          if (frame % 15 == 14) {
-            await ffmpeg.stdin.flush();
+      var globalFrame = 0;
+      for (var slideIndex = 0; slideIndex < data.slides.length; slideIndex++) {
+        final slideFrames = (data.slides[slideIndex].durationSeconds * config.fps).round();
+        for (var localFrame = 0; localFrame < slideFrames; localFrame++) {
+          if (isCancelled?.call() == true) {
+            ffmpeg.kill();
+            try {
+              await File(outputPath).delete();
+            } catch (_) {}
+            return null;
           }
-        }
 
-        if (frame % 5 == 0 || frame == totalFrames - 1) {
-          onProgress?.call(
-            WrappedExportProgress(
-              currentFrame: frame + 1,
-              totalFrames: totalFrames,
-              stageLabel: 'Renderizando slide ${slideIndex + 1}/${WrappedStoryData.slideCount} '
-                  '(frame ${frame + 1}/$totalFrames)...',
-            ),
+          final slideProgress = localFrame / slideFrames;
+          final globalSec = globalFrame / config.fps;
+
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(
+            recorder,
+            Rect.fromLTWH(0, 0, config.width.toDouble(), config.height.toDouble()),
           );
+          WrappedCanvasRenderer.paint(
+            canvas: canvas,
+            size: Size(config.width.toDouble(), config.height.toDouble()),
+            data: data,
+            slideIndex: slideIndex,
+            slideProgress: slideProgress,
+            globalSeconds: globalSec,
+            bpm: bpm,
+            showStoryBars: true,
+            theme: config.visualTheme,
+          );
+
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(config.width, config.height);
+          final byteData =
+              await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          image.dispose();
+          picture.dispose();
+
+          if (byteData != null) {
+            ffmpeg.stdin.add(byteData.buffer.asUint8List());
+            if (globalFrame % 15 == 14) {
+              await ffmpeg.stdin.flush();
+            }
+          }
+
+          globalFrame++;
+          if (globalFrame % 5 == 0 || globalFrame == totalFrames) {
+            onProgress?.call(
+              WrappedExportProgress(
+                currentFrame: globalFrame,
+                totalFrames: totalFrames,
+                stageLabel: 'Renderizando story ${slideIndex + 1}/${data.slideCount} '
+                    '(frame $globalFrame/$totalFrames)...',
+              ),
+            );
+          }
         }
       }
 
@@ -408,8 +417,7 @@ class WrappedExporter {
     void Function(WrappedExportProgress progress)? onProgress,
     bool Function()? isCancelled,
   }) async {
-    final totalFrames = config.totalFrames(WrappedStoryData.slideCount);
-    final framesPerSlide = config.framesPerSlide;
+    final totalFrames = _computeTotalFrames(data, config.fps);
     final bpm = config.audioPreset.bpm;
 
     await _androidEncoderChannel.invokeMethod<bool>('start', {
@@ -421,57 +429,58 @@ class WrappedExporter {
     });
 
     try {
-      for (var frame = 0; frame < totalFrames; frame++) {
-        if (isCancelled?.call() == true) {
-          await _androidEncoderChannel.invokeMethod<bool>('cancel');
-          return null;
-        }
+      var globalFrame = 0;
+      for (var slideIndex = 0; slideIndex < data.slides.length; slideIndex++) {
+        final slideFrames = (data.slides[slideIndex].durationSeconds * config.fps).round();
+        for (var localFrame = 0; localFrame < slideFrames; localFrame++) {
+          if (isCancelled?.call() == true) {
+            await _androidEncoderChannel.invokeMethod<bool>('cancel');
+            return null;
+          }
 
-        final slideIndex = (frame ~/ framesPerSlide).clamp(
-          0,
-          WrappedStoryData.slideCount - 1,
-        );
-        final localFrame = frame - slideIndex * framesPerSlide;
-        final slideProgress = localFrame / framesPerSlide;
-        final globalSec = frame / config.fps;
+          final slideProgress = localFrame / slideFrames;
+          final globalSec = globalFrame / config.fps;
 
-        final recorder = ui.PictureRecorder();
-        final canvas = Canvas(
-          recorder,
-          Rect.fromLTWH(0, 0, config.width.toDouble(), config.height.toDouble()),
-        );
-        WrappedCanvasRenderer.paint(
-          canvas: canvas,
-          size: Size(config.width.toDouble(), config.height.toDouble()),
-          data: data,
-          slideIndex: slideIndex,
-          slideProgress: slideProgress,
-          globalSeconds: globalSec,
-          bpm: bpm,
-          showStoryBars: true,
-          theme: config.visualTheme,
-        );
-
-        final picture = recorder.endRecording();
-        final image = await picture.toImage(config.width, config.height);
-        final byteData = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-        image.dispose();
-        picture.dispose();
-
-        if (byteData != null) {
-          await _androidEncoderChannel.invokeMethod<bool>('addFrame', {
-            'rgbaBytes': byteData.buffer.asUint8List(),
-          });
-        }
-
-        if (frame % 5 == 0 || frame == totalFrames - 1) {
-          onProgress?.call(
-            WrappedExportProgress(
-              currentFrame: frame + 1,
-              totalFrames: totalFrames,
-              stageLabel: 'Codificando via hardware (slide ${slideIndex + 1}/${WrappedStoryData.slideCount})...',
-            ),
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(
+            recorder,
+            Rect.fromLTWH(0, 0, config.width.toDouble(), config.height.toDouble()),
           );
+          WrappedCanvasRenderer.paint(
+            canvas: canvas,
+            size: Size(config.width.toDouble(), config.height.toDouble()),
+            data: data,
+            slideIndex: slideIndex,
+            slideProgress: slideProgress,
+            globalSeconds: globalSec,
+            bpm: bpm,
+            showStoryBars: true,
+            theme: config.visualTheme,
+          );
+
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(config.width, config.height);
+          final byteData =
+              await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+          image.dispose();
+          picture.dispose();
+
+          if (byteData != null) {
+            await _androidEncoderChannel.invokeMethod<bool>('addFrame', {
+              'rgbaBytes': byteData.buffer.asUint8List(),
+            });
+          }
+
+          globalFrame++;
+          if (globalFrame % 5 == 0 || globalFrame == totalFrames) {
+            onProgress?.call(
+              WrappedExportProgress(
+                currentFrame: globalFrame,
+                totalFrames: totalFrames,
+                stageLabel: 'Codificando via hardware (story ${slideIndex + 1}/${data.slideCount})...',
+              ),
+            );
+          }
         }
       }
 
@@ -491,6 +500,13 @@ class WrappedExporter {
       } catch (_) {}
       rethrow;
     }
+  }
+
+  static int _computeTotalFrames(WrappedStoryData data, int fps) {
+    return data.slides.fold<int>(
+      0,
+      (sum, spec) => sum + (spec.durationSeconds * fps).round(),
+    );
   }
 
   static Future<String?> _saveBytesWithDialog({

@@ -1,19 +1,23 @@
 package com.statswhatsapp.stats_whatsapp
 
+import android.content.Intent
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {
-    private val channelName = "com.statswhatsapp/video_encoder"
+    private val encoderChannelName = "com.statswhatsapp/video_encoder"
+    private val updaterChannelName = "com.statswhatsapp/app_updater"
     private val encoder = NativeVideoEncoder()
     private val executor = Executors.newSingleThreadExecutor()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, encoderChannelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "start" -> {
@@ -70,6 +74,41 @@ class MainActivity : FlutterActivity() {
                         executor.execute {
                             encoder.cancel()
                             runOnUiThread { result.success(true) }
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updaterChannelName)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "installApk" -> {
+                        val apkPath = call.argument<String>("apkPath")
+                        if (apkPath.isNullOrBlank()) {
+                            result.error("INVALID_ARGS", "apkPath é obrigatório", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val file = File(apkPath)
+                            if (!file.exists()) {
+                                result.error("FILE_NOT_FOUND", "APK não encontrado", null)
+                                return@setMethodCallHandler
+                            }
+                            val apkUri = FileProvider.getUriForFile(
+                                this,
+                                "$packageName.fileprovider",
+                                file,
+                            )
+                            val intent = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("INSTALL_ERROR", e.message, null)
                         }
                     }
                     else -> result.notImplemented()

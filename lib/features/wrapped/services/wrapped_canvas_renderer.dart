@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import '../models/wrapped_config.dart';
 import '../models/wrapped_story_data.dart';
 
-/// Renderizador unificado de Motion Design (1080×1920 lógico) com ícones vetoriais reais,
-/// 5 temas visuais, 9 slides e sincronização ao BPM da trilha sonora.
+/// Renderizador unificado de Motion Design (1080×1920 lógico) com:
+/// - Uma ideia clara por story (arquitetura dinâmica de slides)
+/// - Ícones vetoriais reais (`Icons.*`), emojis apenas no contador de emojis e 🔥 na ofensiva
+/// - 5 temas visuais + sincronização ao BPM da trilha sonora contínua.
 class WrappedCanvasRenderer {
   WrappedCanvasRenderer._();
 
@@ -27,7 +29,9 @@ class WrappedCanvasRenderer {
     bool showStoryBars = true,
     WrappedVisualTheme theme = WrappedVisualTheme.neonPulse,
   }) {
-    final safeSlide = slideIndex.clamp(0, WrappedStoryData.slideCount - 1);
+    if (data.slides.isEmpty) return;
+    final safeSlide = slideIndex.clamp(0, data.slides.length - 1);
+    final spec = data.slides[safeSlide];
     final t = slideProgress.clamp(0.0, 1.0);
 
     final beatPos = globalSeconds * (bpm / 60.0);
@@ -46,12 +50,14 @@ class WrappedCanvasRenderer {
       Paint()..color = palette.baseColor,
     );
 
-    final enterOpacity = _easeOutCubic(_mapRange(t, 0.0, 0.08));
-    final exitOpacity = 1.0 - _easeInCubic(_mapRange(t, 0.92, 1.0));
+    // Transições proporcionais em tempo real (~0.5s entrada/saída, independente se o slide dura 10s ou 25s)
+    final fadeWindow = (0.55 / spec.durationSeconds).clamp(0.02, 0.08);
+    final enterOpacity = _easeOutCubic(_mapRange(t, 0.0, fadeWindow));
+    final exitOpacity = 1.0 - _easeInCubic(_mapRange(t, 1.0 - fadeWindow, 1.0));
     final opacity = math.min(enterOpacity, exitOpacity);
 
-    final enterScale = 1.035 - 0.035 * _easeOutCubic(_mapRange(t, 0.0, 0.11));
-    final exitScale = 1.0 - 0.035 * _easeInCubic(_mapRange(t, 0.92, 1.0));
+    final enterScale = 1.03 - 0.03 * _easeOutCubic(_mapRange(t, 0.0, fadeWindow * 1.4));
+    final exitScale = 1.0 - 0.03 * _easeInCubic(_mapRange(t, 1.0 - fadeWindow, 1.0));
     final frameScale = enterScale * exitScale;
 
     canvas.saveLayer(
@@ -72,32 +78,44 @@ class WrappedCanvasRenderer {
     canvas.scale(frameScale);
     canvas.translate(-designWidth / 2, -designHeight / 2);
 
-    switch (safeSlide) {
-      case 0:
-        _paintSlide0Intro(canvas, data, palette, t, beatPulse);
-      case 1:
-        _paintSlide1BigNumbers(canvas, data, palette, t, beatPulse);
-      case 2:
-        _paintSlide2TopParticipants(canvas, data, palette, t);
-      case 3:
-        _paintSlide3Timeline(canvas, data, palette, t, beatPulse);
-      case 4:
-        _paintSlide4Habits(canvas, data, palette, t, beatPulse);
-      case 5:
-        _paintSlide5Awards(canvas, data, palette, t);
-      case 6:
-        _paintSlide6ChemistryAndHumor(canvas, data, palette, t, beatPulse);
-      case 7:
-        _paintSlide7TopPhrasesPerUser(canvas, data, palette, t);
-      default:
-        _paintSlide8VocabSummary(canvas, data, palette, t, beatPulse);
+    switch (spec.kind) {
+      case WrappedSlideKind.intro:
+        _paintIntro(canvas, data, palette, t, beatPulse);
+      case WrappedSlideKind.bigNumbers:
+        _paintBigNumbers(canvas, data, palette, t, beatPulse);
+      case WrappedSlideKind.topParticipants:
+        _paintTopParticipants(canvas, data, palette, t);
+      case WrappedSlideKind.timeline:
+        _paintTimeline(canvas, data, palette, t, beatPulse);
+      case WrappedSlideKind.heatmap:
+        _paintHeatmap(canvas, data, palette, t, beatPulse);
+      case WrappedSlideKind.habits:
+        _paintHabits(canvas, data, palette, t, beatPulse);
+      case WrappedSlideKind.longestMessage:
+        _paintLongestMessage(canvas, data, palette, t);
+      case WrappedSlideKind.awards:
+        _paintAwards(canvas, data, palette, t);
+      case WrappedSlideKind.replyTimeRanking:
+        _paintReplyTimeRanking(canvas, data, palette, t);
+      case WrappedSlideKind.topPairsReveal:
+        _paintTopPairsReveal(canvas, data, palette, spec, t, beatPulse);
+      case WrappedSlideKind.laughRanking:
+        _paintLaughRanking(canvas, data, palette, t, beatPulse);
+      case WrappedSlideKind.monologueRanking:
+        _paintMonologueRanking(canvas, data, palette, t);
+      case WrappedSlideKind.uniqueVocabulary:
+        _paintUniqueVocabulary(canvas, data, palette, spec, t);
+      case WrappedSlideKind.topPhrasesPerUser:
+        _paintTopPhrasesPerUser(canvas, data, palette, spec, t);
+      case WrappedSlideKind.vocabAndSummary:
+        _paintVocabSummary(canvas, data, palette, t, beatPulse);
     }
 
     canvas.restore();
     canvas.restore();
 
     if (showStoryBars) {
-      _paintStoryProgressBars(canvas, palette, safeSlide, t);
+      _paintStoryProgressBars(canvas, palette, data.slides.length, safeSlide, t);
     }
 
     _drawText(
@@ -118,7 +136,7 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // Atmosfera viva (aurora + anéis geométricos + bokeh flutuante)
+  // Atmosfera viva + Barras de Stories adaptáveis
   // ===========================================================================
 
   static void _paintAtmosphere(
@@ -161,13 +179,6 @@ class WrappedCanvasRenderer {
             palette.orb2.withValues(alpha: (0.32 + beatPulse * 0.07) * orbAlphaScale)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 135),
     );
-    canvas.drawCircle(
-      Offset(designWidth * 0.5 + driftY * 0.6, designHeight * 0.48 - driftX * 0.5),
-      260,
-      Paint()
-        ..color = palette.orb1.withValues(alpha: 0.14 * orbAlphaScale)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 140),
-    );
 
     final ringPaint = Paint()
       ..style = PaintingStyle.stroke
@@ -184,7 +195,7 @@ class WrappedCanvasRenderer {
       ringPaint,
     );
 
-    for (var i = 0; i < 16; i++) {
+    for (var i = 0; i < 14; i++) {
       final seed = (i * 97 + slideIndex * 31) % 100;
       final baseX = (seed / 100.0) * designWidth;
       final speed = 28.0 + (i % 5) * 14.0;
@@ -206,19 +217,22 @@ class WrappedCanvasRenderer {
   static void _paintStoryProgressBars(
     Canvas canvas,
     _SlidePalette palette,
+    int totalCount,
     int currentSlide,
     double progress,
   ) {
     const topY = 58.0;
-    const pad = 42.0;
-    const gap = 8.0;
-    const count = WrappedStoryData.slideCount;
-    final barW = (designWidth - pad * 2 - gap * (count - 1)) / count;
+    const pad = 36.0;
+    final gap = totalCount > 14 ? 4.5 : 7.0;
+    final barW = math.max(
+      6.0,
+      (designWidth - pad * 2 - gap * (totalCount - 1)) / totalCount,
+    );
 
-    for (var i = 0; i < count; i++) {
+    for (var i = 0; i < totalCount; i++) {
       final x = pad + i * (barW + gap);
       final bg = RRect.fromRectAndRadius(
-        Rect.fromLTWH(x, topY, barW, 7.5),
+        Rect.fromLTWH(x, topY, barW, 7.0),
         const Radius.circular(99),
       );
       canvas.drawRRect(
@@ -233,7 +247,7 @@ class WrappedCanvasRenderer {
               : progress;
       if (fill > 0) {
         final fg = RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, topY, barW * fill, 7.5),
+          Rect.fromLTWH(x, topY, barW * fill, 7.0),
           const Radius.circular(99),
         );
         canvas.drawRRect(fg, Paint()..color = palette.textPrimary);
@@ -242,25 +256,25 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 0: INTRO CINEMATOGRÁFICA
+  // 1. INTRO
   // ===========================================================================
 
-  static void _paintSlide0Intro(
+  static void _paintIntro(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
     double t,
     double beatPulse,
   ) {
-    final badgeS = _spring(_mapRange(t, 0.04, 0.24));
-    final titleReveal = _easeOutQuart(_mapRange(t, 0.10, 0.34));
-    final subReveal = _easeOutQuart(_mapRange(t, 0.18, 0.40));
-    final cardS = _spring(_mapRange(t, 0.24, 0.48));
-    final sheenPos = _mapRange(t, 0.46, 0.72);
+    final badgeS = _spring(_mapRange(t, 0.03, 0.18));
+    final titleReveal = _easeOutQuart(_mapRange(t, 0.07, 0.25));
+    final subReveal = _easeOutQuart(_mapRange(t, 0.13, 0.30));
+    final cardS = _spring(_mapRange(t, 0.18, 0.38));
+    final sheenPos = _mapRange(t, 0.40, 0.65);
 
     const centerOrb = Offset(designWidth / 2, 410);
     for (var r = 0; r < 3; r++) {
-      final ringExpand = ((t * 1.6 + r * 0.33) % 1.0);
+      final ringExpand = ((t * 2.2 + r * 0.33) % 1.0);
       final alpha = (1.0 - ringExpand) * 0.30;
       canvas.drawCircle(
         centerOrb,
@@ -272,7 +286,6 @@ class WrappedCanvasRenderer {
       );
     }
 
-    // Medalhão central com ícone vetorial real (Icons.forum_rounded)
     canvas.save();
     canvas.translate(centerOrb.dx, centerOrb.dy);
     canvas.scale((0.88 + 0.12 * badgeS) * (1.0 + beatPulse * 0.035));
@@ -425,19 +438,19 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 1: OS GRANDES NÚMEROS (ícones vetoriais + 🔥 mantido na ofensiva!)
+  // 2. GRANDES NÚMEROS (🔥 na ofensiva)
   // ===========================================================================
 
-  static void _paintSlide1BigNumbers(
+  static void _paintBigNumbers(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
     double t,
     double beatPulse,
   ) {
-    final headerReveal = _easeOutQuart(_mapRange(t, 0.04, 0.22));
-    final countEased = _easeOutExpo(_mapRange(t, 0.08, 0.56));
-    final sheen = _mapRange(t, 0.54, 0.80);
+    final headerReveal = _easeOutQuart(_mapRange(t, 0.03, 0.16));
+    final countEased = _easeOutExpo(_mapRange(t, 0.06, 0.42));
+    final sheen = _mapRange(t, 0.46, 0.70);
 
     final msgs = (data.totalMessages * countEased).round();
     final words = (data.totalWords * countEased).round();
@@ -484,7 +497,7 @@ class WrappedCanvasRenderer {
       canvas,
       'mensagens trocadas no período',
       bounds: const Rect.fromLTWH(68, 488, designWidth - 136, 62),
-      reveal: _easeOutQuart(_mapRange(t, 0.14, 0.34)),
+      reveal: _easeOutQuart(_mapRange(t, 0.10, 0.26)),
       style: TextStyle(
         fontSize: 42,
         fontWeight: FontWeight.w700,
@@ -495,13 +508,12 @@ class WrappedCanvasRenderer {
     final cards = <(IconData?, String?, String, String, Color)>[
       (Icons.notes_rounded, null, 'Palavras escritas', _formatInt(words), palette.accentAlt),
       (Icons.calendar_month_rounded, null, 'Dias ativos', '$activeDays de ${data.totalSpanDays}', palette.accent),
-      // Mantém o emoji de fogo na ofensiva (streak) conforme solicitado!
       (null, '🔥', 'Ofensiva (maior sequência)', '$streak ${streak == 1 ? 'dia' : 'dias'}', const Color(0xFFF59E0B)),
       (Icons.trending_up_rounded, null, 'Média por dia ativo', '${avgPerDay.toStringAsFixed(1)} msgs', const Color(0xFFEC4899)),
     ];
 
     for (var i = 0; i < cards.length; i++) {
-      final s = _spring(_mapRange(t, 0.18 + i * 0.08, 0.42 + i * 0.08));
+      final s = _spring(_mapRange(t, 0.14 + i * 0.06, 0.34 + i * 0.06));
       final dx = (1 - s) * -90;
       final y = 635.0 + i * 212;
       final rect = Rect.fromLTWH(68 + dx, y, designWidth - 136, 182);
@@ -525,7 +537,6 @@ class WrappedCanvasRenderer {
         Paint()..color = color.withValues(alpha: s),
       );
 
-      // Medalhão de ícone vetorial (ou 🔥 na ofensiva)
       final badgeCenter = Offset(146 + dx, y + 91);
       canvas.drawCircle(
         badgeCenter,
@@ -577,10 +588,10 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 2: QUEM DOMINOU O GRUPO (TOP 5)
+  // 3. TOP 5 PARTICIPANTES
   // ===========================================================================
 
-  static void _paintSlide2TopParticipants(
+  static void _paintTopParticipants(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
@@ -590,7 +601,7 @@ class WrappedCanvasRenderer {
       canvas,
       'RANKING DO GRUPO',
       bounds: const Rect.fromLTWH(68, 225, designWidth - 136, 48),
-      reveal: _easeOutQuart(_mapRange(t, 0.04, 0.24)),
+      reveal: _easeOutQuart(_mapRange(t, 0.03, 0.18)),
       style: TextStyle(
         fontSize: 30,
         fontWeight: FontWeight.w800,
@@ -602,7 +613,7 @@ class WrappedCanvasRenderer {
       canvas,
       'Quem dominou\na conversa?',
       bounds: const Rect.fromLTWH(68, 280, designWidth - 136, 170),
-      reveal: _easeOutQuart(_mapRange(t, 0.08, 0.30)),
+      reveal: _easeOutQuart(_mapRange(t, 0.06, 0.24)),
       style: TextStyle(
         fontSize: 72,
         fontWeight: FontWeight.w900,
@@ -617,8 +628,8 @@ class WrappedCanvasRenderer {
 
     for (var i = 0; i < participants.length; i++) {
       final p = participants[i];
-      final rowS = _spring(_mapRange(t, 0.14 + i * 0.08, 0.42 + i * 0.08));
-      final barGrow = _easeOutQuart(_mapRange(t, 0.18 + i * 0.08, 0.56 + i * 0.08));
+      final rowS = _spring(_mapRange(t, 0.10 + i * 0.06, 0.34 + i * 0.06));
+      final barGrow = _easeOutQuart(_mapRange(t, 0.14 + i * 0.06, 0.46 + i * 0.06));
       final y = 505.0 + i * 192;
 
       final cardRect = Rect.fromLTWH(68, y, designWidth - 136, 166);
@@ -692,12 +703,11 @@ class WrappedCanvasRenderer {
 
       final barWidth = (trackWidth * (p.messages / maxMsgs) * barGrow).clamp(0.0, trackWidth);
       if (barWidth > 6) {
-        final barRect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(trackLeft, trackY, barWidth, 34),
-          const Radius.circular(99),
-        );
         canvas.drawRRect(
-          barRect,
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(trackLeft, trackY, barWidth, 34),
+            const Radius.circular(99),
+          ),
           Paint()
             ..shader = ui.Gradient.linear(
               Offset(trackLeft, trackY),
@@ -715,7 +725,7 @@ class WrappedCanvasRenderer {
       }
     }
 
-    final champS = _spring(_mapRange(t, 0.58, 0.78));
+    final champS = _spring(_mapRange(t, 0.48, 0.68));
     final champ = participants.first;
     final badgeRect = Rect.fromLTWH(68, 1515, designWidth - 136, 120);
     _drawGlassCard(
@@ -725,7 +735,7 @@ class WrappedCanvasRenderer {
       radius: 30,
       opacity: champS,
       accentBorder: palette.accent.withValues(alpha: 0.55 * champS),
-      sheenProgress: _mapRange(t, 0.68, 0.90),
+      sheenProgress: _mapRange(t, 0.58, 0.82),
     );
     _drawIconLabel(
       canvas,
@@ -744,10 +754,10 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 3: EVOLUÇÃO NO TEMPO + DIA RECORDE
+  // 4. EVOLUÇÃO NO TEMPO
   // ===========================================================================
 
-  static void _paintSlide3Timeline(
+  static void _paintTimeline(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
@@ -758,7 +768,7 @@ class WrappedCanvasRenderer {
       canvas,
       'EVOLUÇÃO NO TEMPO',
       bounds: const Rect.fromLTWH(68, 225, designWidth - 136, 46),
-      reveal: _easeOutQuart(_mapRange(t, 0.04, 0.22)),
+      reveal: _easeOutQuart(_mapRange(t, 0.03, 0.18)),
       style: TextStyle(
         fontSize: 30,
         fontWeight: FontWeight.w800,
@@ -770,7 +780,7 @@ class WrappedCanvasRenderer {
       canvas,
       'O ritmo da\nsua conversa',
       bounds: const Rect.fromLTWH(68, 280, designWidth - 136, 170),
-      reveal: _easeOutQuart(_mapRange(t, 0.08, 0.28)),
+      reveal: _easeOutQuart(_mapRange(t, 0.06, 0.24)),
       style: TextStyle(
         fontSize: 72,
         fontWeight: FontWeight.w900,
@@ -798,7 +808,7 @@ class WrappedCanvasRenderer {
       canvas.drawLine(Offset(plotLeft, gy), Offset(plotRight, gy), gridPaint);
     }
 
-    final drawProgress = _easeOutCubic(_mapRange(t, 0.14, 0.68));
+    final drawProgress = _easeOutCubic(_mapRange(t, 0.10, 0.56));
     if (points.length >= 2) {
       final maxVal = math.max(1, points.map((p) => p.count).reduce(math.max)).toDouble();
       final coords = <Offset>[
@@ -852,7 +862,7 @@ class WrappedCanvasRenderer {
       final peakFraction = peakIdx / (coords.length - 1);
       if (drawProgress >= peakFraction) {
         final peakCoord = coords[peakIdx];
-        final peakPop = _spring(_mapRange(t, 0.45, 0.68));
+        final peakPop = _spring(_mapRange(t, 0.36, 0.56));
         canvas.drawCircle(
           peakCoord,
           (26 + beatPulse * 14) * peakPop,
@@ -875,11 +885,7 @@ class WrappedCanvasRenderer {
         points.first.label,
         offset: const Offset(plotLeft, 1020),
         maxWidth: 220,
-        style: TextStyle(
-          fontSize: 26,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary,
-        ),
+        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: palette.textSecondary),
       );
       _drawText(
         canvas,
@@ -887,11 +893,7 @@ class WrappedCanvasRenderer {
         offset: const Offset(plotRight - 220, 1020),
         maxWidth: 220,
         align: TextAlign.right,
-        style: TextStyle(
-          fontSize: 26,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary,
-        ),
+        style: TextStyle(fontSize: 26, fontWeight: FontWeight.w600, color: palette.textSecondary),
       );
     } else if (points.length == 1) {
       final barH = plotH * 0.72 * drawProgress;
@@ -913,15 +915,11 @@ class WrappedCanvasRenderer {
         offset: const Offset(plotLeft, 1020),
         maxWidth: plotW,
         align: TextAlign.center,
-        style: TextStyle(
-          fontSize: 30,
-          fontWeight: FontWeight.w700,
-          color: palette.accentText,
-        ),
+        style: TextStyle(fontSize: 30, fontWeight: FontWeight.w700, color: palette.accentText),
       );
     }
 
-    final peakCardS = _spring(_mapRange(t, 0.42, 0.66));
+    final peakCardS = _spring(_mapRange(t, 0.36, 0.58));
     final dy = (1 - peakCardS) * 60;
     final peakRect = Rect.fromLTWH(68, 1170 + dy, designWidth - 136, 260);
     _drawGlassCard(
@@ -931,7 +929,7 @@ class WrappedCanvasRenderer {
       radius: 34,
       opacity: peakCardS,
       accentBorder: palette.highlight.withValues(alpha: 0.5 * peakCardS),
-      sheenProgress: _mapRange(t, 0.62, 0.88),
+      sheenProgress: _mapRange(t, 0.56, 0.80),
     );
     _drawIconLabel(
       canvas,
@@ -973,10 +971,234 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 4: HÁBITOS, CRONOTIPO & HORÁRIO DE PICO
+  // 5. MAPA DE CALOR (NOVO STORY DEDICADO — DIA DA SEMANA × HORA DO DIA)
   // ===========================================================================
 
-  static void _paintSlide4Habits(
+  static void _paintHeatmap(
+    Canvas canvas,
+    WrappedStoryData data,
+    _SlidePalette palette,
+    double t,
+    double beatPulse,
+  ) {
+    _drawIconLabel(
+      canvas,
+      icon: Icons.grid_view_rounded,
+      iconColor: palette.accentText,
+      text: 'MAPA DE CALOR',
+      origin: const Offset(68, 215),
+      maxWidth: designWidth - 136,
+      iconSize: 32,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: palette.accentText,
+        letterSpacing: 2.4,
+      ),
+    );
+    _drawMaskedTextReveal(
+      canvas,
+      'Quando o grupo\nfica mais quente',
+      bounds: const Rect.fromLTWH(68, 270, designWidth - 136, 170),
+      reveal: _easeOutQuart(_mapRange(t, 0.06, 0.24)),
+      style: TextStyle(
+        fontSize: 68,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary,
+        height: 1.08,
+      ),
+    );
+
+    const cardRect = Rect.fromLTWH(56, 480, designWidth - 112, 740);
+    _drawGlassCard(canvas, palette, cardRect, radius: 34, opacity: 1.0);
+
+    const dayLabels = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+    const gridLeft = 152.0;
+    const gridRight = designWidth - 88.0;
+    const gridTop = 580.0;
+    const cellGap = 6.0;
+    final cellW = (gridRight - gridLeft - cellGap * 23) / 24;
+    const cellH = 74.0;
+    const rowGap = 12.0;
+
+    // Cabeçalho das horas (a cada 3h)
+    for (var h = 0; h < 24; h += 3) {
+      final x = gridLeft + h * (cellW + cellGap);
+      _drawText(
+        canvas,
+        '${h}h',
+        offset: Offset(x - 6, 534),
+        maxWidth: 60,
+        style: TextStyle(
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          color: palette.textSecondary,
+        ),
+      );
+    }
+
+    // Descobre a célula mais quente (dia + hora)
+    var bestDay = 0;
+    var bestHour = 0;
+    var bestCount = 0;
+    final maxVal = math.max(1, data.heatmapMaxValue);
+    for (var d = 0; d < 7; d++) {
+      for (var h = 0; h < 24; h++) {
+        final v = data.weekdayHourHeatmap[d][h];
+        if (v > bestCount) {
+          bestCount = v;
+          bestDay = d;
+          bestHour = h;
+        }
+      }
+    }
+
+    for (var d = 0; d < 7; d++) {
+      final y = gridTop + d * (cellH + rowGap);
+      _drawText(
+        canvas,
+        dayLabels[d],
+        offset: Offset(82, y + 22),
+        maxWidth: 64,
+        style: TextStyle(
+          fontSize: 24,
+          fontWeight: FontWeight.w800,
+          color: palette.textSecondary,
+        ),
+      );
+
+      for (var h = 0; h < 24; h++) {
+        final colDelay = 0.10 + (h / 24.0) * 0.36;
+        final cellReveal = _easeOutCubic(_mapRange(t, colDelay, colDelay + 0.14));
+        if (cellReveal <= 0.001) continue;
+
+        final count = data.weekdayHourHeatmap[d][h];
+        final intensity = (count / maxVal).clamp(0.0, 1.0);
+        final x = gridLeft + h * (cellW + cellGap);
+        final rrect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(x, y, cellW, cellH),
+          const Radius.circular(7),
+        );
+
+        final isHottest = d == bestDay && h == bestHour && count > 0;
+        final color = count == 0
+            ? palette.textPrimary.withValues(alpha: 0.07 * cellReveal)
+            : Color.lerp(
+                palette.accent.withValues(alpha: 0.25),
+                isHottest ? palette.highlight : palette.accent,
+                intensity,
+              )!
+                .withValues(alpha: (0.25 + intensity * 0.75) * cellReveal);
+
+        canvas.drawRRect(rrect, Paint()..color = color);
+
+        if (isHottest && cellReveal > 0.7) {
+          canvas.drawRRect(
+            rrect,
+            Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 3.0 + beatPulse * 1.5
+              ..color = Colors.white,
+          );
+        }
+      }
+    }
+
+    // Legenda de intensidade na base do card
+    _drawText(
+      canvas,
+      'Menos atividade',
+      offset: const Offset(152, 1170),
+      maxWidth: 230,
+      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: palette.textSecondary),
+    );
+    for (var i = 0; i < 5; i++) {
+      final level = i / 4.0;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(385 + i * 38, 1170, 28, 28),
+          const Radius.circular(6),
+        ),
+        Paint()
+          ..color = i == 0
+              ? palette.textPrimary.withValues(alpha: 0.08)
+              : palette.accent.withValues(alpha: 0.25 + level * 0.75),
+      );
+    }
+    _drawText(
+      canvas,
+      'Mais ($maxVal msgs)',
+      offset: const Offset(590, 1170),
+      maxWidth: 260,
+      style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: palette.textSecondary),
+    );
+
+    // Callout da célula mais quente
+    final hotS = _spring(_mapRange(t, 0.45, 0.68));
+    final dy = (1 - hotS) * 55;
+    final hotCard = Rect.fromLTWH(68, 1275 + dy, designWidth - 136, 250);
+    _drawGlassCard(
+      canvas,
+      palette,
+      hotCard,
+      radius: 34,
+      opacity: hotS,
+      accentBorder: palette.highlight.withValues(alpha: 0.50 * hotS),
+      sheenProgress: _mapRange(t, 0.62, 0.86),
+    );
+    _drawIconLabel(
+      canvas,
+      icon: Icons.local_fire_department_rounded,
+      iconColor: palette.highlight.withValues(alpha: hotS),
+      text: 'ZONA MAIS QUENTE DA SEMANA',
+      origin: Offset(104, 1318 + dy),
+      maxWidth: designWidth - 208,
+      iconSize: 32,
+      style: TextStyle(
+        fontSize: 27,
+        fontWeight: FontWeight.w800,
+        color: palette.highlight.withValues(alpha: hotS),
+        letterSpacing: 1.8,
+      ),
+    );
+    const fullDays = [
+      'Segunda-feira',
+      'Terça-feira',
+      'Quarta-feira',
+      'Quinta-feira',
+      'Sexta-feira',
+      'Sábado',
+      'Domingo',
+    ];
+    _drawText(
+      canvas,
+      '${fullDays[bestDay]} às ${bestHour.toString().padLeft(2, '0')}h',
+      offset: Offset(104, 1368 + dy),
+      maxWidth: designWidth - 208,
+      style: TextStyle(
+        fontSize: 54,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary.withValues(alpha: hotS),
+      ),
+    );
+    _drawText(
+      canvas,
+      '${_formatInt(bestCount)} mensagens concentradas nesse horário!',
+      offset: Offset(104, 1450 + dy),
+      maxWidth: designWidth - 208,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w600,
+        color: palette.textSecondary.withValues(alpha: hotS),
+      ),
+    );
+  }
+
+  // ===========================================================================
+  // 6. HÁBITOS, CRONOTIPO & HORÁRIO DE PICO
+  // ===========================================================================
+
+  static void _paintHabits(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
@@ -987,7 +1209,7 @@ class WrappedCanvasRenderer {
       canvas,
       'HÁBITOS DO GRUPO',
       bounds: const Rect.fromLTWH(68, 220, designWidth - 136, 46),
-      reveal: _easeOutQuart(_mapRange(t, 0.04, 0.22)),
+      reveal: _easeOutQuart(_mapRange(t, 0.03, 0.18)),
       style: TextStyle(
         fontSize: 30,
         fontWeight: FontWeight.w800,
@@ -996,7 +1218,7 @@ class WrappedCanvasRenderer {
       ),
     );
 
-    final chronoS = _spring(_mapRange(t, 0.08, 0.30));
+    final chronoS = _spring(_mapRange(t, 0.06, 0.25));
     final chronoRect = Rect.fromLTWH(68, 290, designWidth - 136, 230);
     _drawGlassCard(
       canvas,
@@ -1005,10 +1227,9 @@ class WrappedCanvasRenderer {
       radius: 34,
       opacity: chronoS,
       accentBorder: palette.highlight.withValues(alpha: 0.45 * chronoS),
-      sheenProgress: _mapRange(t, 0.34, 0.62),
+      sheenProgress: _mapRange(t, 0.30, 0.56),
     );
 
-    // Ícone vetorial de cronotipo em medalhão
     const chronoCenter = Offset(152, 405);
     canvas.drawCircle(
       chronoCenter,
@@ -1075,8 +1296,8 @@ class WrappedCanvasRenderer {
     const maxBarH = 295.0;
 
     for (var h = 0; h < 24; h++) {
-      final delay = 0.16 + (h / 24.0) * 0.28;
-      final grow = _spring(_mapRange(t, delay, delay + 0.22));
+      final delay = 0.12 + (h / 24.0) * 0.24;
+      final grow = _spring(_mapRange(t, delay, delay + 0.18));
       final isPeak = h == data.peakHour;
       final heightPulse = isPeak ? (1.0 + beatPulse * 0.05) : 1.0;
       final barH = math.max(10.0, (hourly[h] / maxH) * maxBarH * grow * heightPulse);
@@ -1122,15 +1343,11 @@ class WrappedCanvasRenderer {
         hourMarks[i],
         offset: Offset(x, 1008),
         maxWidth: 66,
-        style: TextStyle(
-          fontSize: 25,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary,
-        ),
+        style: TextStyle(fontSize: 25, fontWeight: FontWeight.w600, color: palette.textSecondary),
       );
     }
 
-    final bottomS = _spring(_mapRange(t, 0.46, 0.70));
+    final bottomS = _spring(_mapRange(t, 0.38, 0.60));
     final dy = (1 - bottomS) * 50;
     const halfGap = 24.0;
     final halfW = (designWidth - 136 - halfGap) / 2;
@@ -1172,10 +1389,7 @@ class WrappedCanvasRenderer {
       '${_formatInt(data.peakHourCount)} msgs nessa hora',
       offset: Offset(96, 1340 + dy),
       maxWidth: halfW - 56,
-      style: TextStyle(
-        fontSize: 25,
-        color: palette.textSecondary.withValues(alpha: bottomS),
-      ),
+      style: TextStyle(fontSize: 25, color: palette.textSecondary.withValues(alpha: bottomS)),
     );
 
     _drawIconLabel(
@@ -1210,18 +1424,149 @@ class WrappedCanvasRenderer {
       'Dia mais agitado da semana',
       offset: Offset(96 + halfW + halfGap, 1340 + dy),
       maxWidth: halfW - 56,
-      style: TextStyle(
-        fontSize: 25,
-        color: palette.textSecondary.withValues(alpha: bottomS),
-      ),
+      style: TextStyle(fontSize: 25, color: palette.textSecondary.withValues(alpha: bottomS)),
     );
   }
 
   // ===========================================================================
-  // SLIDE 5: PRÊMIOS & PERSONALIDADES (ícones vetoriais reais!)
+  // 7. A MAIOR MENSAGEM (NOVO STORY DEDICADO COM QUEBRA DE LINHA!)
   // ===========================================================================
 
-  static void _paintSlide5Awards(
+  static void _paintLongestMessage(
+    Canvas canvas,
+    WrappedStoryData data,
+    _SlidePalette palette,
+    double t,
+  ) {
+    _drawIconLabel(
+      canvas,
+      icon: Icons.article_rounded,
+      iconColor: palette.accentText,
+      text: 'TEXTÃO DO ANO',
+      origin: const Offset(68, 210),
+      maxWidth: designWidth - 136,
+      iconSize: 32,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: palette.accentText,
+        letterSpacing: 2.4,
+      ),
+    );
+    _drawMaskedTextReveal(
+      canvas,
+      'A maior mensagem\nenviada no grupo',
+      bounds: const Rect.fromLTWH(68, 265, designWidth - 136, 170),
+      reveal: _easeOutQuart(_mapRange(t, 0.06, 0.24)),
+      style: TextStyle(
+        fontSize: 66,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary,
+        height: 1.08,
+      ),
+    );
+
+    // Card do autor & estatísticas do textão
+    final metaS = _spring(_mapRange(t, 0.12, 0.32));
+    const metaRect = Rect.fromLTWH(68, 465, designWidth - 136, 150);
+    _drawGlassCard(
+      canvas,
+      palette,
+      metaRect,
+      radius: 30,
+      opacity: metaS,
+      accentBorder: palette.highlight.withValues(alpha: 0.50 * metaS),
+    );
+    _drawText(
+      canvas,
+      data.longestMessageSender ?? 'Participante',
+      offset: const Offset(104, 496),
+      maxWidth: 520,
+      maxLines: 1,
+      style: TextStyle(
+        fontSize: 42,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary.withValues(alpha: metaS),
+      ),
+    );
+    _drawText(
+      canvas,
+      '${_formatInt(data.longestMessageLength)} caracteres • '
+      '${_formatInt(data.longestMessageWords)} palavras'
+      '${data.longestMessageDateLabel != null ? ' • ${data.longestMessageDateLabel}' : ''}',
+      offset: const Offset(104, 554),
+      maxWidth: designWidth - 208,
+      maxLines: 1,
+      style: TextStyle(
+        fontSize: 26,
+        fontWeight: FontWeight.w700,
+        color: palette.highlight.withValues(alpha: metaS),
+      ),
+    );
+
+    // Card alto exibindo a mensagem real com quebra de linha até onde couber na tela!
+    final bodyS = _spring(_mapRange(t, 0.20, 0.44));
+    final dy = (1 - bodyS) * 55;
+    final bodyRect = Rect.fromLTWH(68, 650 + dy, designWidth - 136, 1070);
+    _drawGlassCard(
+      canvas,
+      palette,
+      bodyRect,
+      radius: 34,
+      opacity: bodyS,
+      sheenProgress: _mapRange(t, 0.48, 0.74),
+    );
+
+    final rawText = (data.longestMessageText ?? '').trim();
+    // Ajusta o tamanho da fonte de forma inteligente conforme o tamanho da mensagem para máxima leitura
+    final fontSize = rawText.length > 900
+        ? 27.0
+        : rawText.length > 450
+            ? 32.0
+            : 38.0;
+    final lineHeight = fontSize * 1.42;
+    const innerPad = 42.0;
+    const usableHeight = 1070.0 - innerPad * 2 - 44;
+    final maxLines = (usableHeight / lineHeight).floor().clamp(4, 24);
+
+    _drawIconCentered(
+      canvas,
+      Icons.format_quote_rounded,
+      center: Offset(126, 702 + dy),
+      size: 46,
+      color: palette.accent.withValues(alpha: 0.75 * bodyS),
+    );
+
+    canvas.save();
+    canvas.clipRect(
+      Rect.fromLTWH(
+        bodyRect.left + innerPad,
+        bodyRect.top + 86,
+        bodyRect.width - innerPad * 2,
+        usableHeight,
+      ),
+    );
+    _drawText(
+      canvas,
+      rawText,
+      offset: Offset(bodyRect.left + innerPad, bodyRect.top + 88),
+      maxWidth: bodyRect.width - innerPad * 2,
+      maxLines: maxLines,
+      style: TextStyle(
+        fontSize: fontSize,
+        fontWeight: FontWeight.w500,
+        color: palette.textPrimary.withValues(alpha: 0.92 * bodyS),
+        height: 1.42,
+      ),
+    );
+    canvas.restore();
+  }
+
+  // ===========================================================================
+  // 8. PRÊMIOS & PERSONALIDADES
+  // ===========================================================================
+
+  static void _paintAwards(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
@@ -1231,7 +1576,7 @@ class WrappedCanvasRenderer {
       canvas,
       'TROFÉUS DO GRUPO',
       bounds: const Rect.fromLTWH(68, 220, designWidth - 136, 46),
-      reveal: _easeOutQuart(_mapRange(t, 0.04, 0.22)),
+      reveal: _easeOutQuart(_mapRange(t, 0.03, 0.18)),
       style: TextStyle(
         fontSize: 30,
         fontWeight: FontWeight.w800,
@@ -1243,7 +1588,7 @@ class WrappedCanvasRenderer {
       canvas,
       'Destaques &\nPersonalidades',
       bounds: const Rect.fromLTWH(68, 276, designWidth - 136, 170),
-      reveal: _easeOutQuart(_mapRange(t, 0.08, 0.28)),
+      reveal: _easeOutQuart(_mapRange(t, 0.06, 0.24)),
       style: TextStyle(
         fontSize: 72,
         fontWeight: FontWeight.w900,
@@ -1255,7 +1600,7 @@ class WrappedCanvasRenderer {
     final awards = data.awards;
     for (var i = 0; i < awards.length; i++) {
       final award = awards[i];
-      final s = _spring(_mapRange(t, 0.16 + i * 0.10, 0.42 + i * 0.10));
+      final s = _spring(_mapRange(t, 0.12 + i * 0.08, 0.34 + i * 0.08));
       final dy = (1 - s) * 65;
       final y = 500.0 + i * 265 + dy;
       final rect = Rect.fromLTWH(68, y, designWidth - 136, 232);
@@ -1267,7 +1612,7 @@ class WrappedCanvasRenderer {
         radius: 32,
         opacity: s,
         accentBorder: award.accentColor.withValues(alpha: 0.45 * s),
-        sheenProgress: _mapRange(t, 0.50 + i * 0.06, 0.74 + i * 0.06),
+        sheenProgress: _mapRange(t, 0.46 + i * 0.06, 0.70 + i * 0.06),
       );
 
       canvas.save();
@@ -1329,33 +1674,35 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 6: QUÍMICA & HUMOR (DUPLAS, RISÔMETRO E BORDÕES TF-IDF SEM #)
+  // 9. RANKING DE TEMPO MÉDIO DE RESPOSTA (ATÉ 10 USUÁRIOS NA TELA!)
   // ===========================================================================
 
-  static void _paintSlide6ChemistryAndHumor(
+  static void _paintReplyTimeRanking(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
     double t,
-    double beatPulse,
   ) {
-    _drawMaskedTextReveal(
+    _drawIconLabel(
       canvas,
-      'QUÍMICA & HUMOR',
-      bounds: const Rect.fromLTWH(68, 215, designWidth - 136, 46),
-      reveal: _easeOutQuart(_mapRange(t, 0.04, 0.22)),
+      icon: Icons.speed_rounded,
+      iconColor: palette.accentText,
+      text: 'TEMPO MÉDIO DE RESPOSTA',
+      origin: const Offset(68, 200),
+      maxWidth: designWidth - 136,
+      iconSize: 32,
       style: TextStyle(
-        fontSize: 30,
+        fontSize: 29,
         fontWeight: FontWeight.w800,
         color: palette.accentText,
-        letterSpacing: 2.6,
+        letterSpacing: 2.2,
       ),
     );
     _drawMaskedTextReveal(
       canvas,
-      'Conexões, risadas\n& palavras-assinatura',
-      bounds: const Rect.fromLTWH(68, 270, designWidth - 136, 170),
-      reveal: _easeOutQuart(_mapRange(t, 0.08, 0.28)),
+      'Quem responde\nmais rápido?',
+      bounds: const Rect.fromLTWH(68, 255, designWidth - 136, 165),
+      reveal: _easeOutQuart(_mapRange(t, 0.05, 0.22)),
       style: TextStyle(
         fontSize: 66,
         fontWeight: FontWeight.w900,
@@ -1364,229 +1711,412 @@ class WrappedCanvasRenderer {
       ),
     );
 
-    // Card 1: Dupla Inseparável
-    final pairS = _spring(_mapRange(t, 0.14, 0.38));
-    final pairDy = (1 - pairS) * 55;
-    final pairRect = Rect.fromLTWH(68, 490 + pairDy, designWidth - 136, 270);
-    _drawGlassCard(
-      canvas,
-      palette,
-      pairRect,
-      radius: 34,
-      opacity: pairS,
-      accentBorder: palette.accent.withValues(alpha: 0.50 * pairS),
-      sheenProgress: _mapRange(t, 0.36, 0.62),
-    );
-    _drawIconLabel(
-      canvas,
-      icon: Icons.handshake_rounded,
-      iconColor: palette.accentText.withValues(alpha: pairS),
-      text: 'DUPLA INSEPARÁVEL',
-      origin: Offset(104, 526 + pairDy),
-      maxWidth: designWidth - 208,
-      iconSize: 30,
-      style: TextStyle(
-        fontSize: 26,
-        fontWeight: FontWeight.w800,
-        color: palette.accentText.withValues(alpha: pairS),
-        letterSpacing: 2.0,
-      ),
-    );
-    if (data.topPairUserA != null && data.topPairUserB != null) {
-      _drawText(
-        canvas,
-        '${data.topPairUserA}  ↔  ${data.topPairUserB}',
-        offset: Offset(104, 578 + pairDy),
-        maxWidth: designWidth - 208,
-        maxLines: 1,
-        style: TextStyle(
-          fontSize: 50,
-          fontWeight: FontWeight.w900,
-          color: palette.textPrimary.withValues(alpha: pairS),
-        ),
-      );
-      _drawText(
-        canvas,
-        '${_formatInt(data.topPairInteractions)} respostas trocadas diretamente entre si!',
-        offset: Offset(104, 660 + pairDy),
-        maxWidth: designWidth - 208,
-        style: TextStyle(
-          fontSize: 30,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary.withValues(alpha: pairS),
-        ),
-      );
-    } else {
-      _drawText(
-        canvas,
-        'Conversa em grupo único',
-        offset: Offset(104, 588 + pairDy),
-        maxWidth: designWidth - 208,
-        style: TextStyle(
-          fontSize: 44,
-          fontWeight: FontWeight.w800,
-          color: palette.textPrimary.withValues(alpha: pairS),
-        ),
-      );
-    }
+    final items = data.replyRanking;
+    if (items.isEmpty) return;
 
-    // Card 2: Risômetro
-    final laughS = _spring(_mapRange(t, 0.26, 0.50));
-    final laughDy = (1 - laughS) * 55;
-    final laughRect = Rect.fromLTWH(68, 795 + laughDy, designWidth - 136, 290);
-    _drawGlassCard(
-      canvas,
-      palette,
-      laughRect,
-      radius: 34,
-      opacity: laughS,
-      accentBorder: palette.highlight.withValues(alpha: 0.48 * laughS),
-    );
-    _drawIconLabel(
-      canvas,
-      icon: Icons.sentiment_very_satisfied_rounded,
-      iconColor: palette.highlight.withValues(alpha: laughS),
-      text: 'RISÔMETRO DO GRUPO',
-      origin: Offset(104, 832 + laughDy),
-      maxWidth: designWidth - 208,
-      iconSize: 30,
-      style: TextStyle(
-        fontSize: 26,
-        fontWeight: FontWeight.w800,
-        color: palette.highlight.withValues(alpha: laughS),
-        letterSpacing: 2.0,
-      ),
-    );
-    if (data.totalLaughs > 0) {
-      final laughCount =
-          (data.totalLaughs * _easeOutExpo(_mapRange(t, 0.30, 0.68))).round();
-      _drawText(
-        canvas,
-        '${_formatInt(laughCount)} risadas',
-        offset: Offset(104, 880 + laughDy),
-        maxWidth: designWidth - 208,
-        style: TextStyle(
-          fontSize: 64 * (1.0 + beatPulse * 0.015),
-          fontWeight: FontWeight.w900,
-          color: palette.textPrimary.withValues(alpha: laughS),
-        ),
-      );
-      final laughSub = data.topLaugherName != null
-          ? 'Campeão: ${data.topLaugherName} (${_formatInt(data.topLaugherCount)}x)'
-              '${data.mostLaughsDayLabel != null ? ' • Pico em ${data.mostLaughsDayLabel}' : ''}'
-          : 'Muitas gargalhadas registradas!';
-      _drawText(
-        canvas,
-        laughSub,
-        offset: Offset(104, 982 + laughDy),
-        maxWidth: designWidth - 208,
-        maxLines: 2,
-        style: TextStyle(
-          fontSize: 28,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary.withValues(alpha: laughS),
-        ),
-      );
-    } else {
-      _drawText(
-        canvas,
-        'Papo sério por aqui!',
-        offset: Offset(104, 905 + laughDy),
-        maxWidth: designWidth - 208,
-        style: TextStyle(
-          fontSize: 44,
-          fontWeight: FontWeight.w800,
-          color: palette.textPrimary.withValues(alpha: laughS),
-        ),
-      );
-    }
+    final maxMinutes = math.max(0.5, items.last.avgMinutes);
+    // Comporta confortavelmente até 10 usuários (cada linha = 122px -> 1220px total de y=450..1670)
+    const startY = 452.0;
+    const rowStep = 124.0;
+    const rowH = 108.0;
 
-    // Card 3: Palavra-assinatura #1 de cada participante (sem #!)
-    final catchS = _spring(_mapRange(t, 0.38, 0.64));
-    final catchDy = (1 - catchS) * 55;
-    final catchRect = Rect.fromLTWH(68, 1120 + catchDy, designWidth - 136, 460);
-    _drawGlassCard(
-      canvas,
-      palette,
-      catchRect,
-      radius: 34,
-      opacity: catchS,
-      sheenProgress: _mapRange(t, 0.64, 0.88),
-    );
-    _drawIconLabel(
-      canvas,
-      icon: Icons.auto_awesome_rounded,
-      iconColor: palette.accentAlt.withValues(alpha: catchS),
-      text: 'PALAVRA-ASSINATURA (TF-IDF)',
-      origin: Offset(104, 1160 + catchDy),
-      maxWidth: designWidth - 208,
-      iconSize: 30,
-      style: TextStyle(
-        fontSize: 26,
-        fontWeight: FontWeight.w800,
-        color: palette.accentAlt.withValues(alpha: catchS),
-        letterSpacing: 2.0,
-      ),
-    );
+    for (var i = 0; i < items.length && i < 10; i++) {
+      final entry = items[i];
+      final s = _spring(_mapRange(t, 0.08 + i * 0.04, 0.26 + i * 0.04));
+      final barGrow = _easeOutQuart(_mapRange(t, 0.12 + i * 0.04, 0.36 + i * 0.04));
+      final y = startY + i * rowStep;
 
-    if (data.topCatchphrases.isNotEmpty) {
-      for (var i = 0; i < data.topCatchphrases.length; i++) {
-        final c = data.topCatchphrases[i];
-        final rowY = 1230.0 + i * 112 + catchDy;
+      _drawGlassCard(
+        canvas,
+        palette,
+        Rect.fromLTWH(68, y, designWidth - 136, rowH),
+        radius: 22,
+        opacity: s,
+        accentBorder: i == 0 ? palette.accent.withValues(alpha: 0.55 * s) : null,
+      );
+
+      // Posição + Nome
+      if (i == 0) {
+        _drawIconCentered(
+          canvas,
+          Icons.bolt_rounded,
+          center: Offset(108, y + 36),
+          size: 32,
+          color: palette.highlight.withValues(alpha: s),
+        );
         _drawText(
           canvas,
-          c.participant,
-          offset: Offset(104, rowY + 12),
-          maxWidth: 420,
+          entry.name,
+          offset: Offset(132, y + 18),
+          maxWidth: 480,
           maxLines: 1,
           style: TextStyle(
-            fontSize: 38,
-            fontWeight: FontWeight.w800,
-            color: palette.textPrimary.withValues(alpha: catchS),
+            fontSize: 31,
+            fontWeight: FontWeight.w900,
+            color: palette.textPrimary.withValues(alpha: s),
           ),
         );
-        final pillRect = RRect.fromRectAndRadius(
-          Rect.fromLTWH(designWidth - 460, rowY, 356, 72),
-          const Radius.circular(999),
-        );
-        canvas.drawRRect(
-          pillRect,
-          Paint()..color = palette.accent.withValues(alpha: 0.20 * catchS),
-        );
+      } else {
         _drawText(
           canvas,
-          '${c.word} (${c.count}x)',
-          offset: Offset(designWidth - 448, rowY + 15),
-          maxWidth: 332,
-          align: TextAlign.center,
+          '${i + 1}. ${entry.name}',
+          offset: Offset(94, y + 18),
+          maxWidth: 520,
           maxLines: 1,
           style: TextStyle(
-            fontSize: 32,
-            fontWeight: FontWeight.w900,
-            color: palette.accentText.withValues(alpha: catchS),
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            color: palette.textPrimary.withValues(alpha: s),
           ),
         );
       }
-    } else {
+
+      // Tempo formatado à direita
       _drawText(
         canvas,
-        'Vocabulário bem equilibrado entre todos!',
-        offset: Offset(104, 1270 + catchDy),
-        maxWidth: designWidth - 208,
+        _formatDurationMinutes(entry.avgMinutes),
+        offset: Offset(designWidth - 360, y + 20),
+        maxWidth: 264,
+        align: TextAlign.right,
         style: TextStyle(
-          fontSize: 34,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary.withValues(alpha: catchS),
+          fontSize: 30,
+          fontWeight: FontWeight.w900,
+          color: (i == 0 ? palette.accentText : entry.color).withValues(alpha: s),
         ),
+      );
+
+      // Barra proporcional ao tempo de resposta (menor = mais rápido)
+      const trackLeft = 94.0;
+      final trackW = designWidth - 188;
+      final trackY = y + 68;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW, 20),
+          const Radius.circular(99),
+        ),
+        Paint()..color = palette.textPrimary.withValues(alpha: 0.10 * s),
+      );
+      final frac = (entry.avgMinutes / maxMinutes).clamp(0.06, 1.0);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW * frac * barGrow, 20),
+          const Radius.circular(99),
+        ),
+        Paint()..color = entry.color.withValues(alpha: 0.9 * s),
       );
     }
   }
 
   // ===========================================================================
-  // SLIDE 7 (NOVO): TOP 5 FALAS MAIS FREQUENTES POR USUÁRIO
+  // 10. TOP 5 DUPLAS INSEPARÁVEIS — REVELAÇÃO DRAMÁTICA 5º -> 1º (5s CADA!)
   // ===========================================================================
 
-  static void _paintSlide7TopPhrasesPerUser(
+  static void _paintTopPairsReveal(
+    Canvas canvas,
+    WrappedStoryData data,
+    _SlidePalette palette,
+    WrappedSlideSpec spec,
+    double t,
+    double beatPulse,
+  ) {
+    final pairs = data.topPairs;
+    if (pairs.isEmpty) return;
+
+    final localSeconds = t * spec.durationSeconds;
+    const secPerReveal = 5.0;
+    final count = pairs.length; // até 5 (índice 0 = 1º lugar, índice count-1 = último lugar)
+
+    _drawIconLabel(
+      canvas,
+      icon: Icons.handshake_rounded,
+      iconColor: palette.accentText,
+      text: 'TOP $count DUPLAS INSEPARÁVEIS',
+      origin: const Offset(68, 210),
+      maxWidth: designWidth - 136,
+      iconSize: 32,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: palette.accentText,
+        letterSpacing: 2.2,
+      ),
+    );
+    _drawMaskedTextReveal(
+      canvas,
+      'Quem mais conversa\nentre si no grupo',
+      bounds: const Rect.fromLTWH(68, 265, designWidth - 136, 168),
+      reveal: _easeOutQuart(_mapRange(localSeconds, 0.2, 1.2)),
+      style: TextStyle(
+        fontSize: 66,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary,
+        height: 1.08,
+      ),
+    );
+
+    final maxInteractions = math.max(1, pairs.first.interactions).toDouble();
+
+    // Ordem de revelação: 5º lugar (step 0: 0..5s), 4º (step 1: 5..10s), ..., 1º lugar (últimos 5s!)
+    for (var rankIdx = 0; rankIdx < count; rankIdx++) {
+      final pair = pairs[rankIdx]; // 0 = #1, 4 = #5
+      final revealStep = (count - 1) - rankIdx; // #5 -> step 0, #1 -> step count-1
+      final revealStartSec = revealStep * secPerReveal + 0.35;
+      final stepElapsed = localSeconds - revealStartSec;
+
+      if (stepElapsed < 0) continue;
+
+      final enter = _spring((stepElapsed / 0.85).clamp(0.0, 1.0));
+      final barGrow = _easeOutQuart((stepElapsed / 1.4).clamp(0.0, 1.0));
+      final isCurrentlyRevealing =
+          localSeconds >= revealStep * secPerReveal &&
+          localSeconds < (revealStep + 1) * secPerReveal;
+      final isFirstPlace = rankIdx == 0;
+
+      // Posição vertical fixa no ranking (#1 no topo, #5 embaixo)
+      final y = 490.0 + rankIdx * 238;
+      final dx = (1 - enter) * (isFirstPlace ? 0.0 : 90.0);
+      final scale = isFirstPlace
+          ? (0.85 + 0.15 * enter) * (1.0 + (isCurrentlyRevealing ? beatPulse * 0.025 : 0.0))
+          : 1.0;
+
+      canvas.save();
+      canvas.translate(designWidth / 2 + dx, y + 104);
+      canvas.scale(scale);
+      canvas.translate(-designWidth / 2, -(y + 104));
+
+      final cardRect = Rect.fromLTWH(68, y, designWidth - 136, 208);
+      final accent = isFirstPlace
+          ? palette.highlight
+          : (isCurrentlyRevealing ? palette.accent : palette.accentAlt);
+
+      _drawGlassCard(
+        canvas,
+        palette,
+        cardRect,
+        radius: 30,
+        opacity: enter,
+        accentBorder: (isFirstPlace || isCurrentlyRevealing)
+            ? accent.withValues(alpha: 0.72 * enter)
+            : null,
+        sheenProgress: _mapRange(stepElapsed, 0.4, 1.8),
+      );
+
+      // Badge da posição (#1 com troféu, #2..#5 com número)
+      final badgeCenter = Offset(132, y + 72);
+      canvas.drawCircle(
+        badgeCenter,
+        36,
+        Paint()..color = accent.withValues(alpha: (isFirstPlace ? 0.28 : 0.18) * enter),
+      );
+      if (isFirstPlace) {
+        _drawIconCentered(
+          canvas,
+          Icons.emoji_events_rounded,
+          center: badgeCenter,
+          size: 40,
+          color: palette.highlight.withValues(alpha: enter),
+        );
+      } else {
+        _drawText(
+          canvas,
+          '${rankIdx + 1}º',
+          offset: Offset(badgeCenter.dx - 34, badgeCenter.dy - 21),
+          maxWidth: 68,
+          align: TextAlign.center,
+          style: TextStyle(
+            fontSize: 32,
+            fontWeight: FontWeight.w900,
+            color: accent.withValues(alpha: enter),
+          ),
+        );
+      }
+
+      // Nomes da dupla
+      _drawText(
+        canvas,
+        '${pair.userA}  ↔  ${pair.userB}',
+        offset: Offset(190, y + 34),
+        maxWidth: designWidth - 285,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: isFirstPlace ? 44 : 38,
+          fontWeight: FontWeight.w900,
+          color: palette.textPrimary.withValues(alpha: enter),
+        ),
+      );
+
+      _drawText(
+        canvas,
+        '${_formatInt((pair.interactions * barGrow).round())} interações diretas '
+        '(${pair.aToB} / ${pair.bToA})',
+        offset: Offset(190, y + 92),
+        maxWidth: designWidth - 285,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 27,
+          fontWeight: FontWeight.w600,
+          color: palette.textSecondary.withValues(alpha: enter),
+        ),
+      );
+
+      // Barra de intensidade
+      const trackLeft = 104.0;
+      final trackW = designWidth - 208;
+      final trackY = y + 150;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW, 26),
+          const Radius.circular(99),
+        ),
+        Paint()..color = palette.textPrimary.withValues(alpha: 0.10 * enter),
+      );
+      final barW = trackW * (pair.interactions / maxInteractions) * barGrow;
+      if (barW > 4) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(trackLeft, trackY, barW, 26),
+            const Radius.circular(99),
+          ),
+          Paint()
+            ..shader = ui.Gradient.linear(
+              Offset(trackLeft, trackY),
+              Offset(trackLeft + barW, trackY),
+              [accent.withValues(alpha: 0.78 * enter), accent.withValues(alpha: enter)],
+            ),
+        );
+      }
+
+      canvas.restore();
+    }
+  }
+
+  // ===========================================================================
+  // 11. RANKING DE RISÔMETROS (STORY DEDICADO!)
+  // ===========================================================================
+
+  static void _paintLaughRanking(
+    Canvas canvas,
+    WrappedStoryData data,
+    _SlidePalette palette,
+    double t,
+    double beatPulse,
+  ) {
+    _drawIconLabel(
+      canvas,
+      icon: Icons.sentiment_very_satisfied_rounded,
+      iconColor: palette.highlight,
+      text: 'RISÔMETRO DO GRUPO',
+      origin: const Offset(68, 210),
+      maxWidth: designWidth - 136,
+      iconSize: 34,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: palette.highlight,
+        letterSpacing: 2.2,
+      ),
+    );
+
+    final countEased = _easeOutExpo(_mapRange(t, 0.05, 0.42));
+    _drawText(
+      canvas,
+      '${_formatInt((data.totalLaughs * countEased).round())} risadas',
+      offset: const Offset(68, 265),
+      maxWidth: designWidth - 136,
+      style: TextStyle(
+        fontSize: 82 * (1.0 + beatPulse * 0.012),
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary,
+      ),
+    );
+    if (data.mostLaughsDayLabel != null) {
+      _drawText(
+        canvas,
+        'Dia mais engraçado: ${data.mostLaughsDayLabel} (${data.mostLaughsDayCount} risadas)',
+        offset: const Offset(68, 372),
+        maxWidth: designWidth - 136,
+        style: TextStyle(
+          fontSize: 30,
+          fontWeight: FontWeight.w600,
+          color: palette.textSecondary,
+        ),
+      );
+    }
+
+    final items = data.laughRanking;
+    if (items.isEmpty) return;
+    final maxVal = math.max(1, items.first.value).toDouble();
+
+    for (var i = 0; i < items.length && i < 7; i++) {
+      final entry = items[i];
+      final s = _spring(_mapRange(t, 0.12 + i * 0.05, 0.34 + i * 0.05));
+      final barGrow = _easeOutQuart(_mapRange(t, 0.16 + i * 0.05, 0.44 + i * 0.05));
+      final y = 460.0 + i * 172;
+
+      _drawGlassCard(
+        canvas,
+        palette,
+        Rect.fromLTWH(68, y, designWidth - 136, 148),
+        radius: 26,
+        opacity: s,
+        accentBorder: i == 0 ? palette.highlight.withValues(alpha: 0.55 * s) : null,
+      );
+
+      _drawText(
+        canvas,
+        '${i + 1}. ${entry.name}',
+        offset: Offset(98, y + 24),
+        maxWidth: 500,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 36,
+          fontWeight: FontWeight.w800,
+          color: palette.textPrimary.withValues(alpha: s),
+        ),
+      );
+      _drawText(
+        canvas,
+        '${_formatInt((entry.value * barGrow).round())} risadas',
+        offset: Offset(designWidth - 420, y + 28),
+        maxWidth: 322,
+        align: TextAlign.right,
+        style: TextStyle(
+          fontSize: 32,
+          fontWeight: FontWeight.w900,
+          color: palette.highlight.withValues(alpha: s),
+        ),
+      );
+
+      const trackLeft = 98.0;
+      final trackW = designWidth - 196;
+      final trackY = y + 88;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW, 28),
+          const Radius.circular(99),
+        ),
+        Paint()..color = palette.textPrimary.withValues(alpha: 0.10 * s),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW * (entry.value / maxVal) * barGrow, 28),
+          const Radius.circular(99),
+        ),
+        Paint()
+          ..shader = ui.Gradient.linear(
+            Offset(trackLeft, trackY),
+            Offset(trackLeft + trackW, trackY),
+            [palette.highlight.withValues(alpha: 0.85 * s), palette.accent.withValues(alpha: s)],
+          ),
+      );
+    }
+  }
+
+  // ===========================================================================
+  // 12. RANKING DE MONÓLOGOS (STORY DEDICADO!)
+  // ===========================================================================
+
+  static void _paintMonologueRanking(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
@@ -1594,9 +2124,9 @@ class WrappedCanvasRenderer {
   ) {
     _drawIconLabel(
       canvas,
-      icon: Icons.format_quote_rounded,
+      icon: Icons.record_voice_over_rounded,
       iconColor: palette.accentText,
-      text: 'TOP 5 POR PARTICIPANTE',
+      text: 'DETECTOR DE MONÓLOGOS',
       origin: const Offset(68, 210),
       maxWidth: designWidth - 136,
       iconSize: 34,
@@ -1604,14 +2134,14 @@ class WrappedCanvasRenderer {
         fontSize: 30,
         fontWeight: FontWeight.w800,
         color: palette.accentText,
-        letterSpacing: 2.4,
+        letterSpacing: 2.2,
       ),
     );
     _drawMaskedTextReveal(
       canvas,
-      'Falas mais frequentes\nde cada pessoa',
-      bounds: const Rect.fromLTWH(68, 265, designWidth - 136, 168),
-      reveal: _easeOutQuart(_mapRange(t, 0.08, 0.28)),
+      'Quem manda mais\nmsgs seguidas no vácuo',
+      bounds: const Rect.fromLTWH(68, 265, designWidth - 136, 170),
+      reveal: _easeOutQuart(_mapRange(t, 0.05, 0.22)),
       style: TextStyle(
         fontSize: 64,
         fontWeight: FontWeight.w900,
@@ -1620,44 +2150,272 @@ class WrappedCanvasRenderer {
       ),
     );
 
-    final users = data.topUserPhrases;
-    if (users.isEmpty) {
-      _drawText(
-        canvas,
-        'Sem mensagens de texto suficientes para listar falas recorrentes.',
-        offset: const Offset(68, 520),
-        maxWidth: designWidth - 136,
-        style: TextStyle(
-          fontSize: 36,
-          fontWeight: FontWeight.w600,
-          color: palette.textSecondary,
-        ),
-      );
-      return;
-    }
+    final items = data.monologueRanking;
+    if (items.isEmpty) return;
+    final maxVal = math.max(1, items.first.value).toDouble();
 
-    // 3 cards bem espaçados (cada um listando o Top 5 daquela pessoa!)
-    const cardGap = 24.0;
-    const cardH = 385.0;
-
-    for (var i = 0; i < users.length && i < 3; i++) {
-      final user = users[i];
-      final s = _spring(_mapRange(t, 0.14 + i * 0.12, 0.40 + i * 0.12));
-      final dy = (1 - s) * 60;
-      final y = 468.0 + i * (cardH + cardGap) + dy;
-      final cardRect = Rect.fromLTWH(68, y, designWidth - 136, cardH);
+    for (var i = 0; i < items.length && i < 7; i++) {
+      final entry = items[i];
+      final s = _spring(_mapRange(t, 0.12 + i * 0.05, 0.34 + i * 0.05));
+      final barGrow = _easeOutQuart(_mapRange(t, 0.16 + i * 0.05, 0.44 + i * 0.05));
+      final y = 472.0 + i * 172;
 
       _drawGlassCard(
         canvas,
         palette,
-        cardRect,
+        Rect.fromLTWH(68, y, designWidth - 136, 148),
+        radius: 26,
+        opacity: s,
+        accentBorder: i == 0 ? palette.accentAlt.withValues(alpha: 0.55 * s) : null,
+      );
+
+      _drawText(
+        canvas,
+        '${i + 1}. ${entry.name}',
+        offset: Offset(98, y + 24),
+        maxWidth: 480,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 36,
+          fontWeight: FontWeight.w800,
+          color: palette.textPrimary.withValues(alpha: s),
+        ),
+      );
+      _drawText(
+        canvas,
+        '${entry.value} seguidas'
+        '${entry.secondaryValue > 0 ? ' (${entry.secondaryValue}x 4+)' : ''}',
+        offset: Offset(designWidth - 460, y + 28),
+        maxWidth: 362,
+        align: TextAlign.right,
+        style: TextStyle(
+          fontSize: 30,
+          fontWeight: FontWeight.w900,
+          color: entry.color.withValues(alpha: s),
+        ),
+      );
+
+      const trackLeft = 98.0;
+      final trackW = designWidth - 196;
+      final trackY = y + 88;
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW, 28),
+          const Radius.circular(99),
+        ),
+        Paint()..color = palette.textPrimary.withValues(alpha: 0.10 * s),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(trackLeft, trackY, trackW * (entry.value / maxVal) * barGrow, 28),
+          const Radius.circular(99),
+        ),
+        Paint()..color = entry.color.withValues(alpha: 0.92 * s),
+      );
+    }
+  }
+
+  // ===========================================================================
+  // 13. VOCABULÁRIO ÚNICO (ATÉ 5 TERMOS EXCLUSIVOS POR USUÁRIO — SEM #!)
+  // ===========================================================================
+
+  static void _paintUniqueVocabulary(
+    Canvas canvas,
+    WrappedStoryData data,
+    _SlidePalette palette,
+    WrappedSlideSpec spec,
+    double t,
+  ) {
+    final pageSuffix =
+        spec.totalPages > 1 ? ' (${spec.pageIndex + 1}/${spec.totalPages})' : '';
+    _drawIconLabel(
+      canvas,
+      icon: Icons.fingerprint_rounded,
+      iconColor: palette.accentText,
+      text: 'VOCABULÁRIO ÚNICO$pageSuffix',
+      origin: const Offset(68, 210),
+      maxWidth: designWidth - 136,
+      iconSize: 34,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: palette.accentText,
+        letterSpacing: 2.2,
+      ),
+    );
+    _drawMaskedTextReveal(
+      canvas,
+      'Termos que só cada\npessoa usa no grupo',
+      bounds: const Rect.fromLTWH(68, 265, designWidth - 136, 168),
+      reveal: _easeOutQuart(_mapRange(t, 0.05, 0.22)),
+      style: TextStyle(
+        fontSize: 64,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary,
+        height: 1.08,
+      ),
+    );
+
+    final start = spec.pageIndex * WrappedStoryData.usersPerPaginatedSlide;
+    final pageUsers = data.uniqueVocabUsers
+        .skip(start)
+        .take(WrappedStoryData.usersPerPaginatedSlide)
+        .toList();
+
+    const cardGap = 26.0;
+    const cardH = 380.0;
+
+    for (var i = 0; i < pageUsers.length; i++) {
+      final user = pageUsers[i];
+      final s = _spring(_mapRange(t, 0.12 + i * 0.10, 0.36 + i * 0.10));
+      final dy = (1 - s) * 60;
+      final y = 472.0 + i * (cardH + cardGap) + dy;
+
+      _drawGlassCard(
+        canvas,
+        palette,
+        Rect.fromLTWH(68, y, designWidth - 136, cardH),
         radius: 30,
         opacity: s,
         accentBorder: user.color.withValues(alpha: 0.45 * s),
-        sheenProgress: _mapRange(t, 0.52 + i * 0.08, 0.78 + i * 0.08),
+        sheenProgress: _mapRange(t, 0.46 + i * 0.08, 0.72 + i * 0.08),
       );
 
-      // Cabeçalho do usuário com indicador colorido
+      canvas.drawCircle(
+        Offset(112, y + 48),
+        12,
+        Paint()..color = user.color.withValues(alpha: s),
+      );
+      _drawText(
+        canvas,
+        user.participant,
+        offset: Offset(138, y + 26),
+        maxWidth: designWidth - 240,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 38,
+          fontWeight: FontWeight.w900,
+          color: palette.textPrimary.withValues(alpha: s),
+        ),
+      );
+
+      // Até 5 termos exclusivos em pills limpas (sem #!)
+      var cursorX = 100.0;
+      var cursorY = y + 104;
+      for (var w = 0; w < user.items.length && w < 5; w++) {
+        final item = user.items[w];
+        final pillS = _spring(
+          _mapRange(t, 0.20 + i * 0.08 + w * 0.04, 0.38 + i * 0.08 + w * 0.04),
+        );
+        final label = '${item.label} (${item.count}x)';
+        final tp = TextPainter(
+          text: TextSpan(
+            text: label,
+            style: TextStyle(
+              fontSize: 31,
+              fontWeight: FontWeight.w800,
+              color: w == 0 ? palette.onAccentColor : palette.textPrimary,
+            ),
+          ),
+          textDirection: TextDirection.ltr,
+        )..layout();
+
+        final pillW = math.min(designWidth - 200, tp.width + 54);
+        const pillH = 68.0;
+        if (cursorX + pillW > designWidth - 96) {
+          cursorX = 100.0;
+          cursorY += pillH + 16;
+          if (cursorY + pillH > y + cardH - 18) break;
+        }
+
+        canvas.save();
+        canvas.translate(cursorX + pillW / 2, cursorY + pillH / 2);
+        canvas.scale(pillS);
+        final rrect = RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset.zero, width: pillW, height: pillH),
+          const Radius.circular(999),
+        );
+        canvas.drawRRect(
+          rrect,
+          Paint()
+            ..color = w == 0
+                ? user.color.withValues(alpha: pillS)
+                : palette.textPrimary.withValues(alpha: 0.12 * pillS),
+        );
+        tp.paint(canvas, Offset(-tp.width / 2, -tp.height / 2));
+        canvas.restore();
+
+        cursorX += pillW + 14;
+      }
+    }
+  }
+
+  // ===========================================================================
+  // 14. TOP 5 FALAS MAIS FREQUENTES (PARA TODOS OS USUÁRIOS, PAGINADO!)
+  // ===========================================================================
+
+  static void _paintTopPhrasesPerUser(
+    Canvas canvas,
+    WrappedStoryData data,
+    _SlidePalette palette,
+    WrappedSlideSpec spec,
+    double t,
+  ) {
+    final pageSuffix =
+        spec.totalPages > 1 ? ' (${spec.pageIndex + 1}/${spec.totalPages})' : '';
+    _drawIconLabel(
+      canvas,
+      icon: Icons.format_quote_rounded,
+      iconColor: palette.accentText,
+      text: 'TOP 5 FALAS POR USUÁRIO$pageSuffix',
+      origin: const Offset(68, 210),
+      maxWidth: designWidth - 136,
+      iconSize: 34,
+      style: TextStyle(
+        fontSize: 30,
+        fontWeight: FontWeight.w800,
+        color: palette.accentText,
+        letterSpacing: 2.2,
+      ),
+    );
+    _drawMaskedTextReveal(
+      canvas,
+      'Falas mais frequentes\nde cada pessoa',
+      bounds: const Rect.fromLTWH(68, 265, designWidth - 136, 168),
+      reveal: _easeOutQuart(_mapRange(t, 0.05, 0.22)),
+      style: TextStyle(
+        fontSize: 64,
+        fontWeight: FontWeight.w900,
+        color: palette.textPrimary,
+        height: 1.08,
+      ),
+    );
+
+    final start = spec.pageIndex * WrappedStoryData.usersPerPaginatedSlide;
+    final users = data.allUsersTopPhrases
+        .skip(start)
+        .take(WrappedStoryData.usersPerPaginatedSlide)
+        .toList();
+
+    const cardGap = 24.0;
+    const cardH = 385.0;
+
+    for (var i = 0; i < users.length; i++) {
+      final user = users[i];
+      final s = _spring(_mapRange(t, 0.12 + i * 0.10, 0.36 + i * 0.10));
+      final dy = (1 - s) * 60;
+      final y = 468.0 + i * (cardH + cardGap) + dy;
+
+      _drawGlassCard(
+        canvas,
+        palette,
+        Rect.fromLTWH(68, y, designWidth - 136, cardH),
+        radius: 30,
+        opacity: s,
+        accentBorder: user.color.withValues(alpha: 0.45 * s),
+        sheenProgress: _mapRange(t, 0.46 + i * 0.08, 0.72 + i * 0.08),
+      );
+
       canvas.drawCircle(
         Offset(112, y + 46),
         12,
@@ -1676,12 +2434,11 @@ class WrappedCanvasRenderer {
         ),
       );
 
-      // Lista limpa das Top 5 falas
-      for (var pIdx = 0; pIdx < user.phrases.length && pIdx < 5; pIdx++) {
-        final phrase = user.phrases[pIdx];
+      for (var pIdx = 0; pIdx < user.items.length && pIdx < 5; pIdx++) {
+        final phrase = user.items[pIdx];
         final rowY = y + 86 + pIdx * 56;
         final rowS = _easeOutCubic(
-          _mapRange(t, 0.22 + i * 0.10 + pIdx * 0.03, 0.42 + i * 0.10 + pIdx * 0.03),
+          _mapRange(t, 0.18 + i * 0.08 + pIdx * 0.03, 0.36 + i * 0.08 + pIdx * 0.03),
         );
 
         _drawText(
@@ -1704,7 +2461,9 @@ class WrappedCanvasRenderer {
           style: TextStyle(
             fontSize: 28,
             fontWeight: pIdx == 0 ? FontWeight.w800 : FontWeight.w600,
-            color: palette.textPrimary.withValues(alpha: (pIdx == 0 ? 1.0 : 0.86) * rowS * s),
+            color: palette.textPrimary.withValues(
+              alpha: (pIdx == 0 ? 1.0 : 0.86) * rowS * s,
+            ),
           ),
         );
         _drawText(
@@ -1724,10 +2483,10 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // SLIDE 8: EMOJIS (REAIS), PALAVRAS (SEM #) & CARTÃO FINAL (🔥 NA OFENSIVA)
+  // 15. EMOJIS (REAIS), PALAVRAS (SEM #) & CARTÃO RESUMO FINAL (🔥 NA OFENSIVA)
   // ===========================================================================
 
-  static void _paintSlide8VocabSummary(
+  static void _paintVocabSummary(
     Canvas canvas,
     WrappedStoryData data,
     _SlidePalette palette,
@@ -1738,7 +2497,7 @@ class WrappedCanvasRenderer {
       canvas,
       'A CARA DO GRUPO',
       bounds: const Rect.fromLTWH(68, 215, designWidth - 136, 46),
-      reveal: _easeOutQuart(_mapRange(t, 0.04, 0.22)),
+      reveal: _easeOutQuart(_mapRange(t, 0.03, 0.18)),
       style: TextStyle(
         fontSize: 30,
         fontWeight: FontWeight.w800,
@@ -1750,7 +2509,7 @@ class WrappedCanvasRenderer {
       canvas,
       'Emojis & Palavras\nque marcaram',
       bounds: const Rect.fromLTWH(68, 270, designWidth - 136, 170),
-      reveal: _easeOutQuart(_mapRange(t, 0.08, 0.28)),
+      reveal: _easeOutQuart(_mapRange(t, 0.06, 0.24)),
       style: TextStyle(
         fontSize: 70,
         fontWeight: FontWeight.w900,
@@ -1759,7 +2518,6 @@ class WrappedCanvasRenderer {
       ),
     );
 
-    // Contador de emojis (onde emojis reais são necessários!)
     var nextY = 490.0;
     if (data.topEmojis.isNotEmpty) {
       const gap = 16.0;
@@ -1768,7 +2526,7 @@ class WrappedCanvasRenderer {
 
       for (var i = 0; i < count; i++) {
         final item = data.topEmojis[i];
-        final s = _spring(_mapRange(t, 0.14 + i * 0.06, 0.36 + i * 0.06));
+        final s = _spring(_mapRange(t, 0.10 + i * 0.05, 0.30 + i * 0.05));
         final cx = 68 + i * (cardW + gap) + cardW / 2;
         final cy = nextY + 100;
 
@@ -1808,7 +2566,6 @@ class WrappedCanvasRenderer {
       nextY += 250;
     }
 
-    // Palavras mais repetidas — SEM #!
     if (data.topWords.isNotEmpty) {
       _drawText(
         canvas,
@@ -1828,7 +2585,7 @@ class WrappedCanvasRenderer {
       var cursorY = nextY;
       for (var i = 0; i < data.topWords.length; i++) {
         final item = data.topWords[i];
-        final s = _spring(_mapRange(t, 0.28 + i * 0.05, 0.48 + i * 0.05));
+        final s = _spring(_mapRange(t, 0.24 + i * 0.04, 0.42 + i * 0.04));
         final text = '${item.label} (${item.count})';
         final tp = TextPainter(
           text: TextSpan(
@@ -1871,7 +2628,7 @@ class WrappedCanvasRenderer {
       }
     }
 
-    final summaryS = _spring(_mapRange(t, 0.48, 0.72));
+    final summaryS = _spring(_mapRange(t, 0.40, 0.62));
     final dy = (1 - summaryS) * 70;
     final summaryRect = Rect.fromLTWH(68, 1265 + dy, designWidth - 136, 420);
     _drawGlassCard(
@@ -1881,7 +2638,7 @@ class WrappedCanvasRenderer {
       radius: 36,
       opacity: summaryS,
       accentBorder: palette.accent.withValues(alpha: 0.55 * summaryS),
-      sheenProgress: _mapRange(t, 0.66, 0.92),
+      sheenProgress: _mapRange(t, 0.58, 0.84),
     );
 
     _drawText(
@@ -1915,7 +2672,6 @@ class WrappedCanvasRenderer {
       ('Mensagens', _formatInt(data.totalMessages)),
       ('Top #1', topPerson),
       ('Horário pico', '${data.peakHour.toString().padLeft(2, '0')}h'),
-      // Mantém 🔥 na ofensiva!
       ('Ofensiva', '${data.longestStreak}d 🔥'),
     ];
 
@@ -1953,10 +2709,9 @@ class WrappedCanvasRenderer {
   }
 
   // ===========================================================================
-  // Primitivas de Motion Design + Ícones Vetoriais + 5 Temas
+  // Primitivas + Paletas dos 5 Temas
   // ===========================================================================
 
-  /// Desenha qualquer Material Icon (`Icons.*`) vetorialmente centralizado em [center].
   static void _drawIconCentered(
     Canvas canvas,
     IconData icon, {
@@ -1979,7 +2734,6 @@ class WrappedCanvasRenderer {
     tp.paint(canvas, Offset(center.dx - tp.width / 2, center.dy - tp.height / 2));
   }
 
-  /// Desenha um ícone vetorial alinhado horizontalmente com um rótulo de texto.
   static void _drawIconLabel(
     Canvas canvas, {
     required IconData icon,
@@ -2181,62 +2935,49 @@ class WrappedCanvasRenderer {
         );
 
       case WrappedVisualTheme.neonPulse:
-        switch (slideIndex) {
-          case 0:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF052420), Color(0xFF08121B), Color(0xFF0B2B25)],
-              orb1: Color(0xFF00E5A8),
-              orb2: Color(0xFF2563EB),
-            );
-          case 1:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF170B35), Color(0xFF0C1528), Color(0xFF0A2A3B)],
-              orb1: Color(0xFF8B5CF6),
-              orb2: Color(0xFF00D6A3),
-            );
-          case 2:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF061E30), Color(0xFF09131F), Color(0xFF062923)],
-              orb1: Color(0xFF38BDF8),
-              orb2: Color(0xFF00E5A8),
-            );
-          case 3:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF062426), Color(0xFF0A1424), Color(0xFF161C38)],
-              orb1: Color(0xFF00E5A8),
-              orb2: Color(0xFFFACC15),
-            );
-          case 4:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF2B0B24), Color(0xFF160E2A), Color(0xFF2C1410)],
-              orb1: Color(0xFFF43F5E),
-              orb2: Color(0xFFF59E0B),
-            );
-          case 5:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF260B2E), Color(0xFF12102B), Color(0xFF092536)],
-              orb1: Color(0xFFEC4899),
-              orb2: Color(0xFF38BDF8),
-            );
-          case 6:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF1A1038), Color(0xFF0C1829), Color(0xFF092B28)],
-              orb1: Color(0xFF38BDF8),
-              orb2: Color(0xFFF472B6),
-            );
-          case 7:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF091C30), Color(0xFF111329), Color(0xFF0B2724)],
-              orb1: Color(0xFF00E5A8),
-              orb2: Color(0xFF8B5CF6),
-            );
-          default:
-            return const _SlidePalette(
-              bgColors: [Color(0xFF05271D), Color(0xFF09161C), Color(0xFF1D240B)],
-              orb1: Color(0xFF00E5A8),
-              orb2: Color(0xFFFACC15),
-            );
-        }
+        const neonPalettes = [
+          _SlidePalette(
+            bgColors: [Color(0xFF052420), Color(0xFF08121B), Color(0xFF0B2B25)],
+            orb1: Color(0xFF00E5A8),
+            orb2: Color(0xFF2563EB),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF170B35), Color(0xFF0C1528), Color(0xFF0A2A3B)],
+            orb1: Color(0xFF8B5CF6),
+            orb2: Color(0xFF00D6A3),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF061E30), Color(0xFF09131F), Color(0xFF062923)],
+            orb1: Color(0xFF38BDF8),
+            orb2: Color(0xFF00E5A8),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF062426), Color(0xFF0A1424), Color(0xFF161C38)],
+            orb1: Color(0xFF00E5A8),
+            orb2: Color(0xFFFACC15),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF2B0B24), Color(0xFF160E2A), Color(0xFF2C1410)],
+            orb1: Color(0xFFF43F5E),
+            orb2: Color(0xFFF59E0B),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF260B2E), Color(0xFF12102B), Color(0xFF092536)],
+            orb1: Color(0xFFEC4899),
+            orb2: Color(0xFF38BDF8),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF1A1038), Color(0xFF0C1829), Color(0xFF092B28)],
+            orb1: Color(0xFF38BDF8),
+            orb2: Color(0xFFF472B6),
+          ),
+          _SlidePalette(
+            bgColors: [Color(0xFF05271D), Color(0xFF09161C), Color(0xFF1D240B)],
+            orb1: Color(0xFF00E5A8),
+            orb2: Color(0xFFFACC15),
+          ),
+        ];
+        return neonPalettes[slideIndex % neonPalettes.length];
     }
   }
 
@@ -2266,6 +3007,18 @@ class WrappedCanvasRenderer {
       buf.write(s[i]);
     }
     return buf.toString();
+  }
+
+  static String _formatDurationMinutes(double minutes) {
+    if (minutes < 1) {
+      return '${(minutes * 60).round()}s';
+    }
+    if (minutes < 60) {
+      return '${minutes.toStringAsFixed(1)} min';
+    }
+    final h = minutes ~/ 60;
+    final m = (minutes % 60).round();
+    return '${h}h ${m}min';
   }
 }
 

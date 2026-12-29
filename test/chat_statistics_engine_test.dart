@@ -137,6 +137,34 @@ void main() {
       expect(carla.signatureWords.map((w) => w.word), containsAll(['futebol', 'estadio']));
       expect(ana.topPhrases, isNotEmpty);
       expect(ana.topPhrases.length, lessThanOrEqualTo(5));
+
+      // Vocabulário único (exclusivo de cada pessoa) + maior mensagem
+      expect(ana.uniqueWords.map((w) => w.label), containsAll(['deploy', 'kubernetes']));
+      expect(bruno.uniqueWords.map((w) => w.label), containsAll(['bolo', 'chocolate']));
+      expect(stats.longestMessageText, isNotNull);
+      expect(stats.longestMessageText, contains('deploy kubernetes docker terraform pipeline'));
+      expect(stats.longestMessageWordCount, 5);
+    });
+
+    test('ignores specified users/bots like Meta AI completely', () {
+      const chatText = '''
+01/04/2026, 10:00 - Ana: Olá Meta AI, qual a previsão do tempo?
+01/04/2026, 10:00 - Meta AI: Olá! Hoje faz sol com máxima de 28 graus.
+01/04/2026, 10:05 - Bruno: Boa Ana, vamos sair então!
+01/04/2026, 10:08 - Ana: Bora!
+''';
+      final parsed = WhatsAppParser.parseText(
+        chatText,
+        sourceFileName: 'WhatsApp Chat with Amigos.txt',
+      );
+      final stats = ChatStatisticsEngine.computeSync(
+        parsed.messages,
+        filter: const AnalyticsFilter(ignoredParticipants: {'Meta AI'}),
+      );
+
+      expect(stats.totalMessages, 3);
+      expect(stats.participants.map((p) => p.name), isNot(contains('Meta AI')));
+      expect(stats.participants.map((p) => p.name), containsAll(['Ana', 'Bruno']));
     });
   });
 }

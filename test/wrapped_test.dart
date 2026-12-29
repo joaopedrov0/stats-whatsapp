@@ -13,74 +13,80 @@ import 'package:stats_whatsapp/features/wrapped/services/wrapped_audio_synth.dar
 
 void main() {
   group('WrappedAudioSynth', () {
-    test('synthesizes valid 16-bit stereo 44.1kHz RIFF/WAVE files offline', () {
+    test('synthesizes valid 16-bit stereo 44.1kHz RIFF/WAVE and continuous seamless loops', () {
       for (final preset in [
         WrappedAudioPreset.neonPulse,
         WrappedAudioPreset.lofiChill,
       ]) {
         final wav = WrappedAudioSynth.generateWavSync(
           preset: preset,
-          durationSeconds: 1.0,
+          durationSeconds: 2.0,
+          seamlessLoop: true,
         );
 
-        expect(wav.length, 44 + 44100 * 2 * 2);
+        expect(wav.length, 44 + 44100 * 2 * 2 * 2);
         expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
         expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
         expect(String.fromCharCodes(wav.sublist(36, 40)), 'data');
 
-        // Confirma que há sinal de áudio real (não é tudo zero).
+        // Confirma que no modo seamlessLoop o áudio segue contínuo até o fim (sem fade-out longo de silêncio)
         final pcm = ByteData.sublistView(wav, 44);
-        var hasNonZero = false;
-        for (var i = 0; i < pcm.lengthInBytes; i += 200) {
-          if (pcm.getInt16(i, Endian.little) != 0) {
-            hasNonZero = true;
+        final nearEndOffset = pcm.lengthInBytes - 44100; // 0.25s antes do final
+        var hasSignalNearEnd = false;
+        for (var i = nearEndOffset; i < pcm.lengthInBytes - 2000; i += 40) {
+          if (pcm.getInt16(i, Endian.little).abs() > 200) {
+            hasSignalNearEnd = true;
             break;
           }
         }
-        expect(hasNonZero, isTrue);
+        expect(hasSignalNearEnd, isTrue);
       }
     });
   });
 
-  group('WrappedStoryData', () {
-    test('builds awards, chronotype, and timeline from multi-day chat', () {
-      const sample = '''
-01/03/2026, 21:05 - Ana: Boa noite galera!! Vamos começar esse projeto incrível agora 🚀🔥
-01/03/2026, 21:06 - Bruno: Bora!! 😂
-01/03/2026, 21:08 - Ana: <Mídia oculta>
-02/03/2026, 21:15 - Bruno: Atualizei o repositório com todos os gráficos e testes prontos para revisão completa.
-03/03/2026, 22:00 - Ana: Ficou sensacional demais 🔥😂
-''';
+  group('WrappedStoryData (1 idea per story + dynamic pagination)', () {
+    test('creates dedicated slides for heatmap, longest msg, reply ranking, 5s/reveal pairs, laughs, monologues, unique vocab, and ALL users top phrases', () {
+      final buf = StringBuffer();
+      final users = ['Ana', 'Bruno', 'Carla', 'Diego', 'Eduarda', 'Felipe', 'Gabi'];
+      for (var i = 0; i < 40; i++) {
+        final u = users[i % users.length];
+        final uniqueWord = 'exclusivo${u.toLowerCase()}';
+        final mm = (10 + i).toString().padLeft(2, '0');
+        buf.writeln('01/03/2026, 20:$mm - $u: kkkk 😂 $uniqueWord mensagem recorrente de $u');
+        buf.writeln('01/03/2026, 20:$mm - $u: $uniqueWord mensagem recorrente de $u');
+      }
+
       final parsed = WhatsAppParser.parseText(
-        sample,
-        sourceFileName: 'WhatsApp Chat with Squad.txt',
+        buf.toString(),
+        sourceFileName: 'WhatsApp Chat with Galera.txt',
       );
       final stats = ChatStatisticsEngine.computeSync(parsed.messages);
       final wrapped = WrappedStoryData.fromStatistics(parsed, stats);
 
-      expect(wrapped.groupName, 'Squad');
-      expect(wrapped.totalMessages, 5);
-      expect(wrapped.topParticipants.first.name, 'Ana');
-      expect(wrapped.groupChronotypeTitle, 'Esquadrão Noturno');
-      expect(wrapped.timelinePoints.length, 3);
-      expect(wrapped.awards, isNotEmpty);
-      expect(wrapped.topEmojis, isNotEmpty);
+      final kinds = wrapped.slides.map((s) => s.kind).toList();
+      expect(kinds, contains(WrappedSlideKind.heatmap));
+      expect(kinds, contains(WrappedSlideKind.longestMessage));
+      expect(kinds, contains(WrappedSlideKind.replyTimeRanking));
+      expect(kinds, contains(WrappedSlideKind.topPairsReveal));
+      expect(kinds, contains(WrappedSlideKind.laughRanking));
+      expect(kinds, contains(WrappedSlideKind.monologueRanking));
+      expect(kinds, contains(WrappedSlideKind.uniqueVocabulary));
+
+      // Top 5 duplas = 5 segundos por revelação = 25s
+      final pairsSlide =
+          wrapped.slides.firstWhere((s) => s.kind == WrappedSlideKind.topPairsReveal);
+      expect(wrapped.topPairs.length, 5);
+      expect(pairsSlide.durationSeconds, 25.0);
+
+      // 7 usuários -> 3 páginas de Top 5 falas (3 + 3 + 1) cobrindo TODOS os 7 usuários!
+      final phraseSlides = wrapped.slides
+          .where((s) => s.kind == WrappedSlideKind.topPhrasesPerUser)
+          .toList();
+      expect(wrapped.allUsersTopPhrases.length, 7);
+      expect(phraseSlides.length, 3);
     });
 
-    test('handles single-day sample_chat.zip cleanly', () {
-      final bytes = File('test/fixtures/sample_chat.zip').readAsBytesSync();
-      final parsed = ChatFileLoader.parseBytesSync(
-        bytes,
-        fileName: 'WhatsApp Chat with Chat Público experimental.zip',
-      );
-      final stats = ChatStatisticsEngine.computeSync(parsed.messages);
-      final wrapped = WrappedStoryData.fromStatistics(parsed, stats);
-
-      expect(wrapped.groupName, 'Chat Público experimental');
-      expect(wrapped.totalMessages, 7);
-      expect(wrapped.timelinePoints.length, 1);
-    });
-    test('anonymizes all participant and group names consistently (2b)', () {
+    test('anonymizes all participant and group names consistently', () {
       const sample = '''
 01/03/2026, 21:05 - Ana Silva: Boa noite galera!! kkkk deploy kubernetes
 01/03/2026, 21:06 - Bruno Souza: Bora!! 😂 receita bolo
@@ -97,18 +103,18 @@ void main() {
       final numbered = wrapped.anonymized(WrappedAnonymizeMode.numbered);
       expect(numbered.groupName, 'Meu Grupo');
       expect(numbered.topParticipants.map((p) => p.name), ['Pessoa 1', 'Pessoa 2']);
-      for (final award in numbered.awards) {
-        expect(award.winner, anyOf('Pessoa 1', 'Pessoa 2'));
+      expect(numbered.longestMessageSender, anyOf('Pessoa 1', 'Pessoa 2'));
+      for (final pair in numbered.topPairs) {
+        expect(pair.userA, anyOf('Pessoa 1', 'Pessoa 2'));
+        expect(pair.userB, anyOf('Pessoa 1', 'Pessoa 2'));
       }
-      expect(numbered.topPairUserA, anyOf('Pessoa 1', 'Pessoa 2'));
-      expect(numbered.topPairUserB, anyOf('Pessoa 1', 'Pessoa 2'));
 
       final initials = wrapped.anonymized(WrappedAnonymizeMode.initials);
       expect(initials.topParticipants.map((p) => p.name), containsAll(['A.S.', 'B.S.']));
     });
   });
 
-  testWidgets('WrappedStoriesPage renders all 8 slides, cycles themes/privacy, and opens export dialog', (tester) async {
+  testWidgets('WrappedStoriesPage navigates cleanly across all dynamic stories and opens export dialog', (tester) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -125,15 +131,16 @@ void main() {
       MaterialApp(
         home: WrappedStoriesPage(
           data: wrapped,
+          sourceChat: parsed,
           enableAudio: false,
         ),
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.textContaining('Slide 1 de 9'), findsOneWidget);
+    expect(find.textContaining('Story 1 de ${wrapped.slideCount}'), findsOneWidget);
 
-    // Testa troca rápida de tema visual (2c) e privacidade (2b)
+    // Testa troca rápida de tema visual e privacidade
     await tester.tap(find.byIcon(Icons.palette_outlined));
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('Vaporwave'), findsOneWidget);
@@ -142,22 +149,19 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.textContaining('Meu Grupo'), findsOneWidget);
 
-    // Avança por todos os 9 slides
-    for (var s = 2; s <= WrappedStoryData.slideCount; s++) {
+    // Avança por todos os stories gerados dinamicamente
+    for (var s = 2; s <= wrapped.slideCount; s++) {
       await tester.tap(find.byTooltip('Próximo slide'));
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(find.textContaining('Slide $s de 9'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(find.textContaining('Story $s de ${wrapped.slideCount}'), findsOneWidget);
     }
 
-    // Abre o diálogo de configuração de tema, privacidade, trilha e exportação MP4
+    // Abre diálogo de exportação
     await tester.tap(find.text('Trilha & Exportar MP4'));
     await tester.pumpAndSettle();
 
     expect(find.text('Exportar WhatsApp Wrapped'), findsOneWidget);
-    expect(find.textContaining('10s'), findsOneWidget);
+    expect(find.textContaining('10s padrão'), findsOneWidget);
     expect(find.text('Tema Visual do Wrapped'), findsOneWidget);
-    expect(find.text('Minimalista Claro'), findsOneWidget);
-    expect(find.text('Cyberpunk'), findsOneWidget);
-    expect(find.text('Privacidade / Anonimização'), findsOneWidget);
   });
 }

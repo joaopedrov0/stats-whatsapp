@@ -82,6 +82,7 @@ class ParticipantStats {
     required this.maxMonologueLength,
     required this.monologueCount,
     required this.signatureWords,
+    required this.uniqueWords,
     required this.topPhrases,
     required this.totalWords,
     required this.totalCharacters,
@@ -91,6 +92,7 @@ class ParticipantStats {
     required this.maxCharacters,
     required this.activeDays,
     required this.conversationStarters,
+    required this.replyCount,
     required this.avgReplyTimeMinutes,
     required this.firstMessageAt,
     required this.lastMessageAt,
@@ -118,6 +120,9 @@ class ParticipantStats {
   /// 1d: Top 5 palavras-assinatura calculadas por TF-IDF específico do usuário.
   final List<SignatureWord> signatureWords;
 
+  /// Até 5 termos exclusivos (ou quase exclusivos) que este usuário usou e mais ninguém usou.
+  final List<CountEntry> uniqueWords;
+
   /// Top 5 falas/mensagens mais frequentes enviadas pelo usuário.
   final List<CountEntry> topPhrases;
 
@@ -129,6 +134,7 @@ class ParticipantStats {
   final int maxCharacters;
   final int activeDays;
   final int conversationStarters;
+  final int replyCount;
   final double? avgReplyTimeMinutes;
   final DateTime firstMessageAt;
   final DateTime lastMessageAt;
@@ -154,7 +160,10 @@ class ChatStatistics {
     required this.avgWordsPerMessage,
     required this.medianCharactersPerMessage,
     required this.longestMessageLength,
+    required this.longestMessageWordCount,
     required this.longestMessageSender,
+    required this.longestMessageText,
+    required this.longestMessageTimestamp,
     required this.firstMessageAt,
     required this.lastMessageAt,
     required this.totalSpanDays,
@@ -206,7 +215,10 @@ class ChatStatistics {
   final double avgWordsPerMessage;
   final double medianCharactersPerMessage;
   final int longestMessageLength;
+  final int longestMessageWordCount;
   final String? longestMessageSender;
+  final String? longestMessageText;
+  final DateTime? longestMessageTimestamp;
 
   final DateTime? firstMessageAt;
   final DateTime? lastMessageAt;

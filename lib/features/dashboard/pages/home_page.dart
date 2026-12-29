@@ -63,6 +63,21 @@ class HomePage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // Banner de atualização disponível (com confirmação do usuário)
+                if (controller.lastUpdateCheck?.hasUpdate == true) ...[
+                  _UpdateAvailableBanner(
+                    tagName: controller.lastUpdateCheck!.latestRelease!.tagName,
+                    onUpdate: () => showDialog<void>(
+                      context: context,
+                      builder: (_) => UpdateDialog(
+                        controller: controller,
+                        autoCheck: false,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
                 // Hero Card
                 Card(
                   child: Padding(
@@ -264,6 +279,51 @@ class HomePage extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _UpdateAvailableBanner extends StatelessWidget {
+  const _UpdateAvailableBanner({
+    required this.tagName,
+    required this.onUpdate,
+  });
+
+  final String tagName;
+  final VoidCallback onUpdate;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    return Card(
+      color: colorScheme.primaryContainer,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        child: Row(
+          children: [
+            Icon(
+              Icons.new_releases_rounded,
+              color: colorScheme.onPrimaryContainer,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                'Nova atualização disponível ($tagName). Deseja baixar e instalar agora?',
+                style: TextStyle(
+                  color: colorScheme.onPrimaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            FilledButton.icon(
+              onPressed: onUpdate,
+              icon: const Icon(Icons.download_rounded, size: 18),
+              label: const Text('Atualizar'),
+            ),
+          ],
         ),
       ),
     );
