@@ -166,5 +166,37 @@ void main() {
       expect(stats.participants.map((p) => p.name), isNot(contains('Meta AI')));
       expect(stats.participants.map((p) => p.name), containsAll(['Ana', 'Bruno']));
     });
+
+    test('renames participants and merges stats when two contacts share the same alias', () {
+      const chatText = '''
+01/04/2026, 10:00 - +55 11 99999-0001: Oi pessoal!
+01/04/2026, 10:01 - Bruno: Fala João!
+01/04/2026, 10:02 - João Antigo: Troquei de número mas sou eu
+01/04/2026, 10:03 - Bruno: Show, salvo aqui!
+''';
+      final parsed = WhatsAppParser.parseText(
+        chatText,
+        sourceFileName: 'WhatsApp Chat with Galera.txt',
+      );
+      final stats = ChatStatisticsEngine.computeSync(
+        parsed.messages,
+        filter: const AnalyticsFilter(
+          participantAliases: {
+            '+55 11 99999-0001': 'João',
+            'João Antigo': 'João',
+            'Bruno': 'Brunão',
+          },
+        ),
+      );
+
+      expect(stats.totalMessages, 4);
+      expect(stats.participants.length, 2);
+      final joao = stats.participants.firstWhere((p) => p.name == 'João');
+      final brunao = stats.participants.firstWhere((p) => p.name == 'Brunão');
+      expect(joao.messageCount, 2);
+      expect(brunao.messageCount, 2);
+      expect(stats.topInteractionPairs.first.userA, 'Brunão');
+      expect(stats.topInteractionPairs.first.userB, 'João');
+    });
   });
 }

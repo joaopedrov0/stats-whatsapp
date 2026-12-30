@@ -42,7 +42,7 @@ class ChatController extends ChangeNotifier {
   ThemeMode _themeMode = ThemeMode.system;
   DateOrderPreference _dateOrderPreference = DateOrderPreference.auto;
   String _githubRepository = AppConfig.defaultGithubRepo;
-  String _currentAppVersion = '0.3.2';
+  String _currentAppVersion = '0.3.3';
   bool _updatePromptShown = false;
 
   bool _isCheckingUpdate = false;
@@ -232,11 +232,16 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> updateFilter(AnalyticsFilter newFilter) async {
+    final aliasesChanged =
+        !_mapsEqual(_filter.participantAliases, newFilter.participantAliases);
     _filter = newFilter;
     final chat = _parsedChat;
     if (chat == null) {
       notifyListeners();
       return;
+    }
+    if (aliasesChanged) {
+      await _persistAliases(chat.chatName, newFilter.participantAliases);
     }
     _setLoading(true, 'Recalculando estatísticas...');
     try {
@@ -249,7 +254,10 @@ class ChatController extends ChangeNotifier {
     }
   }
 
-  Future<void> resetFilters() => updateFilter(const AnalyticsFilter());
+  /// Limpa filtros de período/participantes preservando os nomes personalizados.
+  Future<void> resetFilters() => updateFilter(
+        AnalyticsFilter(participantAliases: _filter.participantAliases),
+      );
 
   void setGranularity(TimeGranularity value) {
     if (_granularity == value) return;
@@ -316,7 +324,8 @@ class ChatController extends ChangeNotifier {
     required bool persistLocally,
   }) async {
     _parsedChat = parsed;
-    _filter = const AnalyticsFilter();
+    final savedAliases = await _loadAliases(parsed.chatName);
+    _filter = AnalyticsFilter(participantAliases: savedAliases);
     _errorMessage = null;
 
     final stats = await ChatStatisticsEngine.computeStatistics(
@@ -349,6 +358,51 @@ class ChatController extends ChangeNotifier {
     _isLoading = loading;
     _loadingMessage = loading ? message : null;
     notifyListeners();
+  }
+
+  static String _aliasesPrefKey(String chatName) =>
+      'participant_aliases_v1_${chatName.trim().toLowerCase()}';
+
+  Future<Map<String, String>> _loadAliases(String chatName) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_aliasesPrefKey(chatName));
+      if (raw == null || raw.isEmpty) return const {};
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.key is String &&
+              entry.value is String &&
+              (entry.value as String).trim().isNotEmpty)
+            entry.key as String: (entry.value as String).trim(),
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> _persistAliases(
+    String chatName,
+    Map<String, String> aliases,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = _aliasesPrefKey(chatName);
+      if (aliases.isEmpty) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, jsonEncode(aliases));
+      }
+    } catch (_) {}
+  }
+
+  static bool _mapsEqual(Map<String, String> a, Map<String, String> b) {
+    if (a.length != b.length) return false;
+    for (final entry in a.entries) {
+      if (b[entry.key] != entry.value) return false;
+    }
+    return true;
   }
 
   static String _generateDemoChatText() {

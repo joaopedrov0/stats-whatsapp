@@ -101,12 +101,17 @@ class ChatStatisticsEngine {
         continue;
       }
 
-      if (filter.ignoredParticipants.contains(msg.sender)) {
+      final rawSender = msg.sender!;
+      final displaySender = filter.resolveParticipantName(rawSender);
+
+      if (filter.ignoredParticipants.contains(rawSender) ||
+          filter.ignoredParticipants.contains(displaySender)) {
         continue;
       }
 
       if (filter.selectedParticipants.isNotEmpty &&
-          !filter.selectedParticipants.contains(msg.sender)) {
+          !filter.selectedParticipants.contains(rawSender) &&
+          !filter.selectedParticipants.contains(displaySender)) {
         continue;
       }
       filteredUserMessages.add(msg);
@@ -162,6 +167,7 @@ class ChatStatisticsEngine {
     var b500Plus = 0;
 
     ChatMessage? previousMsg;
+    String? previousSender;
     String? currentBurstSender;
     var currentBurstLength = 0;
 
@@ -180,7 +186,7 @@ class ChatStatisticsEngine {
     }
 
     for (final msg in filteredUserMessages) {
-      final sender = msg.sender!;
+      final sender = filter.resolveParticipantName(msg.sender!);
       final acc = participantAcc.putIfAbsent(
         sender,
         () => _ParticipantAccumulator(
@@ -230,19 +236,19 @@ class ChatStatisticsEngine {
       heatmap[weekdayIdx][hour]++;
 
       // Conversa iniciada, tempo de resposta & 1a Duplas Inseparáveis
-      if (previousMsg == null) {
+      if (previousMsg == null || previousSender == null) {
         acc.conversationStarters++;
       } else {
         final gapMinutes =
             msg.timestamp.difference(previousMsg.timestamp).inSeconds / 60.0;
         if (gapMinutes >= _conversationGapMinutes) {
           acc.conversationStarters++;
-        } else if (previousMsg.sender != sender && gapMinutes >= 0) {
+        } else if (previousSender != sender && gapMinutes >= 0) {
           acc.replyTimeSumMinutes += gapMinutes;
           acc.replyCount++;
 
           if (gapMinutes <= _interactionWindowMinutes) {
-            final prevSender = previousMsg.sender!;
+            final prevSender = previousSender;
             final isAFirst = prevSender.compareTo(sender) < 0;
             final userA = isAFirst ? prevSender : sender;
             final userB = isAFirst ? sender : prevSender;
@@ -261,6 +267,7 @@ class ChatStatisticsEngine {
         }
       }
       previousMsg = msg;
+      previousSender = sender;
 
       if (msg.isEdited) {
         editedMessagesCount++;

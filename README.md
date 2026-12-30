@@ -28,7 +28,7 @@ A única funcionalidade que utiliza internet é a verificação opcional de nova
   - Histograma de distribuição de tamanho das mensagens.
   - Ranking de palavras mais frequentes (removendo *stopwords* PT/EN).
   - Emojis mais usados, domínios/links mais compartilhados e tipos de mídia.
-- **Filtros dinâmicos**: filtre todas as estatísticas por intervalo de datas, conjunto específico de participantes, **lista de usuários ignorados (ex.: bots como Meta AI)** e inclusão/exclusão de mídias no tamanho médio.
+- **Filtros dinâmicos**: filtre todas as estatísticas por intervalo de datas (com **seletor rápido de ano em 1 clique** para conversas multi-ano), conjunto específico de participantes, **lista de usuários ignorados (ex.: bots como Meta AI)**, **renomeação/unificação de usuários** (salva localmente por conversa) e inclusão/exclusão de mídias no tamanho médio.
 
 ## Sobre o Formato de Exportação do WhatsApp
 

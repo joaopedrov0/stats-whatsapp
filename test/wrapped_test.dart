@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:stats_whatsapp/features/analytics/models/analytics_filter.dart';
 import 'package:stats_whatsapp/features/analytics/services/chat_statistics_engine.dart';
 import 'package:stats_whatsapp/features/parser/services/chat_file_loader.dart';
 import 'package:stats_whatsapp/features/parser/services/whatsapp_parser.dart';
@@ -211,5 +212,52 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
 
     expect(find.textContaining('• 2026 •'), findsOneWidget);
+  });
+
+  testWidgets('WrappedStoriesPage allows renaming participants live', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    const chatText = '''
+15/03/2026, 14:00 - +55 11 98888-7777: Fala galera!
+15/03/2026, 14:01 - Bruno: Salve!
+''';
+    final parsed = WhatsAppParser.parseText(
+      chatText,
+      sourceFileName: 'WhatsApp Chat with Amigos.txt',
+    );
+    final stats = ChatStatisticsEngine.computeSync(parsed.messages);
+    final wrapped = WrappedStoryData.fromStatistics(parsed, stats);
+    AnalyticsFilter? syncedFilter;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: WrappedStoriesPage(
+          data: wrapped,
+          sourceChat: parsed,
+          onFilterUpdated: (f) => syncedFilter = f,
+          enableAudio: false,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 200));
+
+    await tester.tap(find.byIcon(Icons.drive_file_rename_outline_rounded));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('Renomear usuários'), findsOneWidget);
+
+    // Preenche o campo do número +55 11 98888-7777 com "Lucas"
+    final numberField = find.widgetWithText(TextField, '+55 11 98888-7777');
+    await tester.enterText(numberField, 'Lucas');
+    await tester.pump();
+
+    await tester.tap(find.text('Aplicar'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(syncedFilter?.participantAliases['+55 11 98888-7777'], 'Lucas');
   });
 }

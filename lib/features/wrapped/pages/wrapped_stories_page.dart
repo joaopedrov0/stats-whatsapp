@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../analytics/models/analytics_filter.dart';
 import '../../analytics/services/chat_statistics_engine.dart';
+import '../../dashboard/widgets/rename_participants_dialog.dart';
 import '../../parser/models/parsed_chat.dart';
 import '../models/wrapped_config.dart';
 import '../models/wrapped_story_data.dart';
@@ -393,6 +394,44 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
 
     if (result != null && mounted) {
       final newFilter = _activeFilter.copyWith(ignoredParticipants: result);
+      final newStats = await ChatStatisticsEngine.computeStatistics(
+        chat.messages,
+        filter: newFilter,
+      );
+      if (newStats.totalMessages > 0 && mounted) {
+        setState(() {
+          _activeFilter = newFilter;
+          _activeData = WrappedStoryData.fromStatistics(chat, newStats);
+          if (_currentSlide >= _activeData.slideCount) {
+            _currentSlide = 0;
+          }
+        });
+        widget.onFilterUpdated?.call(newFilter);
+        _syncControllerDurationAndStart(restart: true);
+      }
+    }
+
+    if (!wasPaused && mounted && _isPaused) {
+      _togglePause();
+    }
+  }
+
+  Future<void> _openRenameUsersDialog() async {
+    final chat = widget.sourceChat;
+    if (chat == null) return;
+
+    final wasPaused = _isPaused;
+    if (!wasPaused) _togglePause();
+
+    final allParticipants = chat.participants.toList()..sort();
+    final result = await showRenameParticipantsDialog(
+      context: context,
+      allParticipants: allParticipants,
+      initialAliases: _activeFilter.participantAliases,
+    );
+
+    if (result != null && mounted) {
+      final newFilter = _activeFilter.copyWith(participantAliases: result);
       final newStats = await ChatStatisticsEngine.computeStatistics(
         chat.messages,
         filter: newFilter,
@@ -816,6 +855,24 @@ class _WrappedStoriesPageState extends State<WrappedStoriesPage>
                             ),
                           ),
                       ],
+                    ),
+                  if (widget.sourceChat != null)
+                    IconButton(
+                      tooltip: 'Renomear usuários',
+                      onPressed: _openRenameUsersDialog,
+                      icon: Badge(
+                        isLabelVisible:
+                            _activeFilter.participantAliases.isNotEmpty,
+                        label: Text(
+                          '${_activeFilter.participantAliases.length}',
+                        ),
+                        child: Icon(
+                          Icons.drive_file_rename_outline_rounded,
+                          color: _activeFilter.participantAliases.isNotEmpty
+                              ? AppTheme.whatsappTeal
+                              : Colors.white,
+                        ),
+                      ),
                     ),
                   if (widget.sourceChat != null)
                     IconButton(

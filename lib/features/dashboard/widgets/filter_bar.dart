@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../../analytics/models/analytics_filter.dart';
 import '../../parser/models/parsed_chat.dart';
+import 'rename_participants_dialog.dart';
 
 class FilterBar extends StatelessWidget {
   const FilterBar({
@@ -151,6 +152,22 @@ class FilterBar extends StatelessWidget {
                   : 'Ignorados (${filter.ignoredParticipants.length})',
             ),
             onPressed: () => _pickIgnoredParticipants(context, allParticipants),
+          ),
+          // Renomear usuários (ex.: substituir números por nomes)
+          ActionChip(
+            avatar: Icon(
+              Icons.drive_file_rename_outline_rounded,
+              size: 18,
+              color: filter.participantAliases.isNotEmpty
+                  ? colorScheme.primary
+                  : null,
+            ),
+            label: Text(
+              filter.participantAliases.isEmpty
+                  ? 'Renomear usuários'
+                  : 'Renomeados (${filter.participantAliases.length})',
+            ),
+            onPressed: () => _renameParticipants(context, allParticipants),
           ),
           // Toggle mídia no tamanho médio
           FilterChip(
@@ -309,11 +326,15 @@ class FilterBar extends StatelessWidget {
                         itemCount: filtered.length,
                         itemBuilder: (_, idx) {
                           final name = filtered[idx];
+                          final displayName = filter.resolveParticipantName(name);
                           final isSelected = current.contains(name);
                           return CheckboxListTile(
                             dense: true,
                             value: isSelected,
-                            title: Text(name, overflow: TextOverflow.ellipsis),
+                            title: Text(displayName, overflow: TextOverflow.ellipsis),
+                            subtitle: displayName != name
+                                ? Text(name, overflow: TextOverflow.ellipsis)
+                                : null,
                             onChanged: (checked) {
                               setState(() {
                                 if (checked == true) {
@@ -429,14 +450,22 @@ class FilterBar extends StatelessWidget {
                         itemCount: filtered.length,
                         itemBuilder: (_, idx) {
                           final name = filtered[idx];
+                          final displayName = filter.resolveParticipantName(name);
                           final isIgnored = current.contains(name);
                           return CheckboxListTile(
                             dense: true,
                             value: isIgnored,
-                            title: Text(name, overflow: TextOverflow.ellipsis),
-                            subtitle: looksLikeBot(name)
-                                ? const Text('Possível bot')
-                                : null,
+                            title: Text(displayName, overflow: TextOverflow.ellipsis),
+                            subtitle: displayName != name
+                                ? Text(
+                                    looksLikeBot(name)
+                                        ? '$name • Possível bot'
+                                        : name,
+                                    overflow: TextOverflow.ellipsis,
+                                  )
+                                : (looksLikeBot(name)
+                                    ? const Text('Possível bot')
+                                    : null),
                             onChanged: (checked) {
                               setState(() {
                                 if (checked == true) {
@@ -471,6 +500,20 @@ class FilterBar extends StatelessWidget {
 
     if (result != null) {
       onFilterChanged(filter.copyWith(ignoredParticipants: result));
+    }
+  }
+
+  Future<void> _renameParticipants(
+    BuildContext context,
+    List<String> allParticipants,
+  ) async {
+    final result = await showRenameParticipantsDialog(
+      context: context,
+      allParticipants: allParticipants,
+      initialAliases: filter.participantAliases,
+    );
+    if (result != null) {
+      onFilterChanged(filter.copyWith(participantAliases: result));
     }
   }
 }
